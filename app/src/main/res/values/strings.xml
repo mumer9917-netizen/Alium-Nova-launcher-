@@ -1,0 +1,22 @@
+<resources>
+    <string name="app_name">Alium Nova</string>
+    <string name="launcher_subtitle">Smart 3D Home Launcher</string>
+    <string name="search_apps_hint">Search apps, contacts, settings &amp; web…</string>
+    <string name="all_apps">All Apps</string>
+    <string name="smart_folders">Smart Folders</string>
+    <string name="themes_and_icons">Themes &amp; Icons</string>
+    <string name="wallpapers">Wallpapers</string>
+    <string name="widgets">Widgets</string>
+    <string name="effects_3d">3D Effects</string>
+    <string name="launcher_settings">Alium Settings</string>
+    <string name="hidden_apps_vault">Hidden Apps Vault</string>
+    <string name="set_default_launcher">Set as Default Launcher</string>
+    <string name="default_launcher_active">Alium Nova is your Default Home</string>
+    <string name="accessibility_service_description">Allows Alium Nova to lock your screen when you use the Double-Tap to Lock gesture.</string>
+    <string name="notification_listener_label">Alium Nova Unread Badges</string>
+    <string name="cd_app_icon">App icon</string>
+    <string name="cd_search">Search</string>
+    <string name="cd_settings">Launcher settings</string>
+    <string name="cd_back">Navigate back</string>
+    <string name="cd_voice_or_clear">Clear search</string>
+</resources>

@@ -1,0 +1,6 @@
+{
+  "name": "Alium Nova",
+  "description": "Smart 3D Android Home Launcher with custom themes, icon styling, smart folders, gestures, and private app vault.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
