@@ -250,6 +250,7 @@ private fun AliumNovaRoot(
                     liveEffect = state.settings.liveWallpaperEffect,
                     dimAlpha = state.settings.wallpaperDim,
                     diyTheme = state.settings.diyTheme,
+                    pausedLiveWallpaper = state.destination != LauncherDestination.HOME,
                 )
 
                 AnimatedContent(
@@ -354,6 +355,7 @@ private fun AliumNovaRoot(
                         LauncherDestination.HIDDEN_VAULT -> HiddenVaultScreen(
                             state = state,
                             loadIcon = viewModel::loadIconBitmap,
+                            getCachedIcon = viewModel::getCachedIconSync,
                             onBack = { viewModel.navigateTo(LauncherDestination.HOME) },
                             onSetPin = viewModel::setVaultPin,
                             onSetPattern = viewModel::setVaultPattern,
@@ -382,6 +384,8 @@ private fun AliumNovaRoot(
 
                         LauncherDestination.STORAGE_INSPECTOR -> StorageInspectorScreen(
                             state = state,
+                            loadIcon = viewModel::loadIconBitmap,
+                            getCachedIcon = viewModel::getCachedIconSync,
                             onBack = { viewModel.navigateTo(LauncherDestination.HOME) },
                             onRefresh = viewModel::refreshStorageInspector,
                             onOpenAppStorageInfo = viewModel::openPackageAppInfo,
@@ -561,7 +565,9 @@ private fun AliumNovaRoot(
                 .filterIsInstance<DesktopItem.AppFolder>()
                 .firstOrNull { it.id == openFolderId }
             if (folder != null) {
-                val appMap = state.visibleApps.associateBy { it.componentKey }
+                val appMap = remember(state.visibleApps) {
+                    state.visibleApps.associateBy { it.componentKey }
+                }
                 val appsInFolder = folder.appComponentKeys.mapNotNull { appMap[it] }
                 FolderPopupDialog(
                     folder = folder,

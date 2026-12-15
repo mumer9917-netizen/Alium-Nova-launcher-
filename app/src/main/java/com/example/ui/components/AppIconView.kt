@@ -170,7 +170,7 @@ fun AppIconTile(
                     Modifier
                 },
             )
-            .padding(horizontal = 4.dp, vertical = 4.dp)
+            .padding(horizontal = 2.dp, vertical = 4.dp)
             .testTag("app_tile_${app.packageName}"),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,

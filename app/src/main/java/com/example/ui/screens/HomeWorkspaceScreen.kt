@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -45,6 +46,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Close
@@ -53,9 +55,11 @@ import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RemoveCircleOutline
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material3.Icon
@@ -156,6 +160,7 @@ fun WallpaperBackdrop(
     liveEffect: LiveWallpaperEffect,
     dimAlpha: Float,
     diyTheme: DiyThemeConfig = DiyThemeConfig(),
+    pausedLiveWallpaper: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val builtIn = remember(wallpaperId) {
@@ -164,7 +169,10 @@ fun WallpaperBackdrop(
     Box(modifier = modifier.fillMaxSize()) {
         when {
             liveEffect != LiveWallpaperEffect.NONE -> {
-                LiveWallpaperCanvas(effect = liveEffect)
+                LiveWallpaperCanvas(
+                    effect = liveEffect,
+                    paused = pausedLiveWallpaper,
+                )
             }
             !customWallpaperUri.isNullOrBlank() -> {
                 AsyncImage(
@@ -1092,7 +1100,10 @@ private fun DesktopPageContent(
                                     val isNew = app.packageName !in settings.seenPackages &&
                                         app.firstInstallTime > 0L &&
                                         (System.currentTimeMillis() - app.firstInstallTime) < 48L * 3600L * 1000L
-                                    Box {
+                                    Box(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
                                         AppIconTile(
                                             app = app,
                                             iconSize = settings.iconSizeDp.dp,
@@ -1112,6 +1123,7 @@ private fun DesktopPageContent(
                                             onClick = { onLaunchApp(app) },
                                             onLongClick = { onLongPressApp(app, entry.id) },
                                             clickableEnabled = false,
+                                            modifier = Modifier.fillMaxWidth(),
                                         )
                                         if (state.isEditMode) {
                                             IconButton(
@@ -1151,6 +1163,7 @@ private fun DesktopPageContent(
                                         onClick = { onOpenFolder(entry.id) },
                                         onRemove = { onRemoveItem(entry.id) },
                                         clickableEnabled = false,
+                                        modifier = Modifier.fillMaxWidth(),
                                     )
                                 }
                             }
@@ -1188,7 +1201,7 @@ private fun FirstRunSetupCard(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = "Welcome to Alium Nova 2.0.2",
+                text = "Welcome to Alium Nova 2.0.3",
                 style = MaterialTheme.typography.titleMedium,
                 color = tokens.accentPrimary,
                 modifier = Modifier.weight(1f),
@@ -1275,6 +1288,7 @@ fun DesktopFolderTile(
     onClick: () -> Unit,
     onRemove: () -> Unit,
     clickableEnabled: Boolean = true,
+    modifier: Modifier = Modifier,
 ) {
     val tokens = LocalAliumTokens.current
     val folderBg = when (folderStyle) {
@@ -1286,10 +1300,12 @@ fun DesktopFolderTile(
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier
+        verticalArrangement = Arrangement.Center,
+        modifier = modifier
+            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
             .clip(RoundedCornerShape(16.dp))
             .then(if (clickableEnabled) Modifier.clickable(onClick = onClick) else Modifier)
-            .padding(4.dp),
+            .padding(horizontal = 2.dp, vertical = 4.dp),
     ) {
         Box {
             Box(
@@ -1307,7 +1323,10 @@ fun DesktopFolderTile(
                             for (c in 0 until 2) {
                                 val idx = r * 2 + c
                                 val miniApp = previewApps.getOrNull(idx)
-                                Box(modifier = Modifier.weight(1f)) {
+                                Box(
+                                    modifier = Modifier.weight(1f),
+                                    contentAlignment = Alignment.Center,
+                                ) {
                                     if (miniApp != null) {
                                         var bmp by remember(miniApp.componentKey) {
                                             mutableStateOf(getCachedIcon?.invoke(miniApp.packageName, miniApp.activityName))
@@ -1370,6 +1389,7 @@ fun DesktopFolderTile(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth(),
             )
         }
     }
@@ -1715,9 +1735,11 @@ private fun MinusOneUtilityPage(
             }
         }
 
-        DeviceStatsWidget(
-            telemetry = state.telemetry,
+        StorageHubSummaryCard(
+            usedGb = state.telemetry.usedStorageGb,
+            totalGb = state.telemetry.totalStorageGb,
             onRefresh = onRefreshTelemetry,
+            onOpenStorageInspector = { onNavigate(LauncherDestination.STORAGE_INSPECTOR) },
         )
 
         QuickTogglesWidget(
@@ -1867,5 +1889,126 @@ private fun HubShortcutCard(
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center,
         )
+    }
+}
+
+@Composable
+private fun StorageHubSummaryCard(
+    usedGb: Float,
+    totalGb: Float,
+    onRefresh: () -> Unit,
+    onOpenStorageInspector: () -> Unit,
+) {
+    val tokens = LocalAliumTokens.current
+    val safeTotal = totalGb.coerceAtLeast(1f)
+    val used = usedGb.coerceIn(0f, safeTotal)
+    val free = (safeTotal - used).coerceAtLeast(0f)
+    val progress = (used / safeTotal).coerceIn(0f, 1f)
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(22.dp))
+            .background(tokens.glassSurface)
+            .border(1.dp, tokens.glassBorder, RoundedCornerShape(22.dp))
+            .clickable(onClick = onOpenStorageInspector)
+            .padding(16.dp)
+            .testTag("hub_storage_summary_card"),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(tokens.accentPrimary.copy(alpha = 0.16f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Storage,
+                    contentDescription = null,
+                    tint = tokens.accentPrimary,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+            Spacer(modifier = Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Storage Inspector",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = String.format(
+                        java.util.Locale.US,
+                        "%.1f GB free of %.0f GB",
+                        free,
+                        safeTotal,
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            IconButton(onClick = onRefresh, modifier = Modifier.size(32.dp)) {
+                Icon(
+                    imageVector = Icons.Rounded.Refresh,
+                    contentDescription = "Refresh storage summary",
+                    tint = tokens.accentPrimary,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(10.dp))
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(8.dp)
+                .clip(RoundedCornerShape(6.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(progress)
+                    .height(8.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(tokens.accentPrimary, tokens.accentSecondary),
+                        ),
+                    ),
+            )
+        }
+        Spacer(modifier = Modifier.height(10.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = String.format(java.util.Locale.US, "%.1f GB used", used),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = "Inspect Apps & Cache",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = tokens.accentPrimary,
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                    contentDescription = null,
+                    tint = tokens.accentPrimary,
+                    modifier = Modifier.size(15.dp),
+                )
+            }
+        }
     }
 }

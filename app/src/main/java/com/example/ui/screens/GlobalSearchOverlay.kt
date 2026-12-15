@@ -355,5 +355,9 @@ private fun evaluateSimpleMath(raw: String): String? {
         "/" -> if (b != 0.0) a / b else return null
         else -> return null
     }
-    return if (res % 1.0 == 0.0) res.toLong().toString() else String.format("%.3f", res).trimEnd('0').trimEnd('.')
+    return if (res % 1.0 == 0.0) {
+        res.toLong().toString()
+    } else {
+        String.format(java.util.Locale.US, "%.3f", res).trimEnd('0').trimEnd('.')
+    }
 }

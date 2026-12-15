@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -613,7 +614,12 @@ private fun SettingsActionCard(
         Icon(icon, contentDescription = null, tint = tokens.accentPrimary)
         Spacer(modifier = Modifier.width(14.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleMedium)
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
             Spacer(modifier = Modifier.height(2.dp))
             Text(
                 subtitle,
@@ -677,6 +683,8 @@ private fun SettingsCycleRow(
         Text(
             text = title,
             style = MaterialTheme.typography.bodyLarge,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
         Spacer(modifier = Modifier.width(12.dp))
@@ -687,6 +695,7 @@ private fun SettingsCycleRow(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier
+                .widthIn(max = 160.dp)
                 .clip(RoundedCornerShape(10.dp))
                 .background(tokens.accentPrimary.copy(alpha = 0.12f))
                 .padding(horizontal = 10.dp, vertical = 5.dp),

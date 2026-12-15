@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -70,8 +71,9 @@ fun ControlCenterSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .navigationBarsPadding()
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp)
+                .padding(bottom = 24.dp)
                 .testTag("control_center_sheet"),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
@@ -80,11 +82,19 @@ fun ControlCenterSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("Alium Control Center", style = MaterialTheme.typography.titleLarge)
+                Text(
+                    text = "Alium Control Center",
+                    style = MaterialTheme.typography.titleLarge,
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = "${telemetry.batteryPercent}% Battery",
                     style = MaterialTheme.typography.labelMedium,
                     color = tokens.accentPrimary,
+                    maxLines = 1,
                 )
             }
 
@@ -166,13 +176,13 @@ fun ControlCenterSheet(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Row(
                     modifier = Modifier
                         .weight(1f)
-                        .height(56.dp)
+                        .height(52.dp)
                         .clip(RoundedCornerShape(18.dp))
                         .background(tokens.accentPrimary.copy(alpha = 0.14f))
                         .border(1.dp, tokens.glassBorder, RoundedCornerShape(18.dp))
@@ -180,11 +190,12 @@ fun ControlCenterSheet(
                             onDismiss()
                             onOpenStorageInspector()
                         }
-                        .padding(horizontal = 12.dp),
+                        .padding(horizontal = 10.dp),
+                    horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(Icons.Rounded.CleaningServices, contentDescription = null, tint = tokens.accentPrimary, modifier = Modifier.size(20.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
+                    Icon(Icons.Rounded.CleaningServices, contentDescription = null, tint = tokens.accentPrimary, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
                     Text(
                         text = "Storage",
                         style = MaterialTheme.typography.labelMedium,
@@ -196,7 +207,7 @@ fun ControlCenterSheet(
                 Row(
                     modifier = Modifier
                         .weight(1f)
-                        .height(56.dp)
+                        .height(52.dp)
                         .clip(RoundedCornerShape(18.dp))
                         .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
                         .border(1.dp, tokens.glassBorder, RoundedCornerShape(18.dp))
@@ -204,11 +215,12 @@ fun ControlCenterSheet(
                             onDismiss()
                             onLockScreen()
                         }
-                        .padding(horizontal = 12.dp),
+                        .padding(horizontal = 10.dp),
+                    horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(Icons.Rounded.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(20.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
+                    Icon(Icons.Rounded.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
                     Text(
                         text = "Lock Screen",
                         style = MaterialTheme.typography.labelMedium,
@@ -219,7 +231,7 @@ fun ControlCenterSheet(
 
                 Box(
                     modifier = Modifier
-                        .size(56.dp)
+                        .size(52.dp)
                         .clip(RoundedCornerShape(18.dp))
                         .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
                         .border(1.dp, tokens.glassBorder, RoundedCornerShape(18.dp))

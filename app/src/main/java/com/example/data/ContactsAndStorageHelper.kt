@@ -126,6 +126,25 @@ object ContactsAndStorageHelper {
         }
     }
 
+    fun openSystemStorageSettings(context: Context) {
+        try {
+            context.startActivity(
+                Intent(Settings.ACTION_INTERNAL_STORAGE_SETTINGS).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                },
+            )
+        } catch (_: Exception) {
+            try {
+                context.startActivity(
+                    Intent(Settings.ACTION_SETTINGS).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    },
+                )
+            } catch (_: Exception) {
+            }
+        }
+    }
+
     suspend fun inspectInstalledAppsStorage(
         context: Context,
         apps: List<InstalledAppInfo>,
@@ -156,9 +175,14 @@ object ContactsAndStorageHelper {
                         appBytes = stats.appBytes,
                         dataBytes = stats.dataBytes,
                         cacheBytes = stats.cacheBytes,
+                        activityName = app.activityName,
+                        isSystemApp = app.isSystemApp,
                     )
                 } else {
-                    val apkBytes = File(appInfo.sourceDir).length()
+                    var apkBytes = File(appInfo.sourceDir).length()
+                    appInfo.splitSourceDirs?.forEach { splitPath ->
+                        apkBytes += File(splitPath).length()
+                    }
                     AppStorageInfo(
                         packageName = app.packageName,
                         label = app.label,
@@ -166,6 +190,8 @@ object ContactsAndStorageHelper {
                         appBytes = apkBytes,
                         dataBytes = 0L,
                         cacheBytes = 0L,
+                        activityName = app.activityName,
+                        isSystemApp = app.isSystemApp,
                     )
                 }
             } catch (_: Exception) {

@@ -512,66 +512,75 @@ fun DesktopEditModeBar(
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = "Drag to any slot, edge, dock or folder",
+                    text = "Drag icons to any slot, edge, dock or folder",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            Spacer(modifier = Modifier.width(8.dp))
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
+            Spacer(modifier = Modifier.width(10.dp))
+            Button(
+                onClick = onDone,
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                modifier = Modifier.heightIn(min = 40.dp),
             ) {
-                IconButton(
-                    onClick = onSetHomePage,
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(CircleShape)
-                        .background(
-                            if (isDefaultHomePage) tokens.accentPrimary.copy(alpha = 0.24f)
-                            else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                        ),
-                ) {
-                    Icon(
-                        Icons.Rounded.Home,
-                        contentDescription = "Set as default home page",
-                        tint = if (isDefaultHomePage) tokens.accentPrimary else MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
-                if (totalDesktopPages > 1) {
-                    OutlinedButton(
-                        onClick = onRemovePage,
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
-                        modifier = Modifier.heightIn(min = 38.dp),
-                    ) {
-                        Text("- Page", maxLines = 1)
-                    }
-                }
-                OutlinedButton(
-                    onClick = onAddPage,
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
-                    modifier = Modifier.heightIn(min = 38.dp),
-                ) {
-                    Text("+ Page", maxLines = 1)
-                }
-                Button(
-                    onClick = onDone,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                    modifier = Modifier.heightIn(min = 38.dp),
-                ) {
-                    Text("Done", maxLines = 1)
-                }
+                Text("Done", maxLines = 1)
             }
         }
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(10.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            OutlinedButton(
+                onClick = onSetHomePage,
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                modifier = Modifier
+                    .weight(1.2f)
+                    .heightIn(min = 38.dp),
+            ) {
+                Icon(
+                    Icons.Rounded.Home,
+                    contentDescription = null,
+                    tint = if (isDefaultHomePage) tokens.accentPrimary else MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = if (isDefaultHomePage) "Default" else "Set Home",
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (totalDesktopPages > 1) {
+                OutlinedButton(
+                    onClick = onRemovePage,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 38.dp),
+                ) {
+                    Text("- Page", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            OutlinedButton(
+                onClick = onAddPage,
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 38.dp),
+            ) {
+                Text("+ Page", maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        Spacer(modifier = Modifier.height(10.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            EditActionButton(Icons.Rounded.Wallpaper, "Wallpaper", onWallpapers, Modifier.weight(1f))
+            EditActionButton(Icons.Rounded.Wallpaper, "Walls", onWallpapers, Modifier.weight(1f))
             EditActionButton(Icons.Rounded.Palette, "Themes", onThemes, Modifier.weight(1f))
             EditActionButton(Icons.Rounded.Widgets, "Widgets", onWidgets, Modifier.weight(1f))
             EditActionButton(Icons.Rounded.AutoAwesome, "Effects", onEffects, Modifier.weight(1f))

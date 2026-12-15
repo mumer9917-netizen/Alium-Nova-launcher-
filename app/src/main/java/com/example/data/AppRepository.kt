@@ -23,6 +23,7 @@ import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Environment
+import android.os.PowerManager
 import android.os.Process
 import android.os.StatFs
 import android.provider.Settings
@@ -37,6 +38,7 @@ import com.example.model.InstalledAppInfo
 import com.example.model.SmartCategory
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
 import org.xmlpull.v1.XmlPullParser
 import org.xmlpull.v1.XmlPullParserFactory
 import java.io.InputStreamReader
@@ -99,10 +101,23 @@ class AppRepository(private val context: Context) {
         if (activeIconPackPackage == iconPackPackage && perAppCustomIcons == customIcons) return
         withContext(Dispatchers.IO) {
             if (activeIconPackPackage == iconPackPackage && perAppCustomIcons == customIcons) return@withContext
-            val packChanged = activeIconPackPackage != iconPackPackage
+            val oldPack = activeIconPackPackage
+            val oldCustomIcons = perAppCustomIcons
+            val packChanged = oldPack != iconPackPackage
             activeIconPackPackage = iconPackPackage
             perAppCustomIcons = customIcons
-            iconCache.evictAll()
+            if (packChanged) {
+                iconCache.evictAll()
+            } else {
+                val changedKeys = (oldCustomIcons.keys + customIcons.keys).filter { key ->
+                    oldCustomIcons[key] != customIcons[key]
+                }
+                val packPrefix = oldPack.orEmpty()
+                for (compKey in changedKeys) {
+                    iconCache.remove("$packPrefix:${oldCustomIcons[compKey].orEmpty()}:$compKey")
+                    iconCache.remove("$packPrefix:${customIcons[compKey].orEmpty()}:$compKey")
+                }
+            }
             if (!packChanged) return@withContext
             if (iconPackPackage.isNullOrBlank()) {
                 iconPackMap = emptyMap()
@@ -135,9 +150,14 @@ class AppRepository(private val context: Context) {
     }
 
     suspend fun preloadIcons(apps: List<InstalledAppInfo>) = withContext(Dispatchers.IO) {
-        apps.forEach { app ->
+        val powerManager = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        val limit = if (powerManager?.isPowerSaveMode == true) 16 else 40
+        apps.take(limit).forEachIndexed { idx, app ->
             if (getCachedAppIcon(app.packageName, app.activityName) == null) {
                 getAppIcon(app.packageName, app.activityName)
+            }
+            if ((idx + 1) % 8 == 0) {
+                yield()
             }
         }
     }

@@ -169,8 +169,8 @@ fun ThemesAndIconsScreen(
             Tab(
                 selected = selectedTab == 2,
                 onClick = { selectedTab = 2 },
-                text = { Text("Wallpaper", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
-                icon = { Icon(Icons.Rounded.Wallpaper, contentDescription = null) },
+                text = { Text("Walls", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
+                icon = { Icon(Icons.Rounded.Wallpaper, contentDescription = "Wallpapers") },
             )
             Tab(
                 selected = selectedTab == 3,
@@ -907,7 +907,14 @@ private fun DiyThemeStudioTab(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("Dark Surface Mode", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        text = "Dark Surface Mode",
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
                     Switch(checked = isDark, onCheckedChange = { isDark = it })
                 }
                 Row(
@@ -918,7 +925,14 @@ private fun DiyThemeStudioTab(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("Use Custom Gradient Wallpaper", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        text = "Use Custom Gradient Wallpaper",
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
                     Switch(checked = useGradientWallpaper, onCheckedChange = { useGradientWallpaper = it })
                 }
                 if (useGradientWallpaper) {

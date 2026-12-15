@@ -242,7 +242,6 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                         smartFolders = smartMap,
                         desktopItems = desktop,
                         dockApps = dock,
-                        isDefaultLauncher = appRepo.isDefaultLauncher(),
                     )
                 }
             }
@@ -264,9 +263,6 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                     telemetry = telemetry,
                 )
             }
-            launch(Dispatchers.IO) {
-                appRepo.preloadIcons(apps)
-            }
             if (prefsRepo.desktopItemsFlow.first() == null && apps.isNotEmpty()) {
                 prefsRepo.saveDesktopItems(buildDefaultDesktop(apps))
             }
@@ -274,6 +270,17 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 val maxDock = _uiState.value.settings.let { it.dockSlotCount * it.dockPagesCount }
                 val defaultDock = pickSmartDockDefaults(apps, maxDock)
                 prefsRepo.saveDockComponents(defaultDock.map { it.componentKey })
+            }
+            launch(Dispatchers.IO) {
+                val priorityKeys = buildSet {
+                    _uiState.value.dockApps.forEach { add(it.componentKey) }
+                    _uiState.value.desktopItems.forEach { item ->
+                        if (item is DesktopItem.AppShortcut) add("${item.packageName}/${item.activityName}")
+                        if (item is DesktopItem.AppFolder) item.appComponentKeys.take(4).forEach(::add)
+                    }
+                }
+                val prioritized = apps.sortedBy { if (it.componentKey in priorityKeys) 0 else 1 }
+                appRepo.preloadIcons(prioritized)
             }
         }
     }
@@ -312,9 +319,14 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     fun refreshStorageInspector() {
         viewModelScope.launch {
             _uiState.update { it.copy(isLoadingStorage = true) }
+            val apps = _allInstalledApps.value.ifEmpty {
+                appRepo.loadInstalledApps().also { loaded ->
+                    if (loaded.isNotEmpty()) _allInstalledApps.value = loaded
+                }
+            }
             val list = ContactsAndStorageHelper.inspectInstalledAppsStorage(
                 getApplication(),
-                _allInstalledApps.value,
+                apps,
             )
             val telemetry = withContext(Dispatchers.IO) { appRepo.readDeviceTelemetry() }
             _uiState.update {

@@ -19,6 +19,10 @@ import com.example.model.VaultLockMode
 import com.example.service.AliumNotificationListenerService
 import com.example.service.NotificationSnapshotEntry
 import com.example.ui.screens.matchesFuzzyAppQuery
+import com.example.model.AppStorageInfo
+import com.example.model.StorageSortMode
+import com.example.model.computeStorageOverviewSummary
+import com.example.model.filterAndSortStorageApps
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -160,5 +164,58 @@ class ExampleUnitTest {
         assertTrue(shortcuts.any { it.title.contains("Wi-Fi", ignoreCase = true) })
         assertTrue(shortcuts.any { it.title.contains("Default Apps", ignoreCase = true) })
         assertFalse(LiveWallpaperEffect.entries.isEmpty())
+    }
+
+    @Test
+    fun storageInspectorSummaryAndSortingWorkCorrectly() {
+        val apps = listOf(
+            AppStorageInfo(
+                packageName = "com.whatsapp",
+                label = "WhatsApp",
+                totalBytes = 600_000_000L,
+                appBytes = 120_000_000L,
+                dataBytes = 400_000_000L,
+                cacheBytes = 80_000_000L,
+                activityName = "Main",
+                isSystemApp = false,
+            ),
+            AppStorageInfo(
+                packageName = "com.android.chrome",
+                label = "Chrome",
+                totalBytes = 400_000_000L,
+                appBytes = 200_000_000L,
+                dataBytes = 50_000_000L,
+                cacheBytes = 150_000_000L,
+                activityName = "Main",
+                isSystemApp = true,
+            ),
+            AppStorageInfo(
+                packageName = "com.spotify.music",
+                label = "Spotify",
+                totalBytes = 310_000_000L,
+                appBytes = 90_000_000L,
+                dataBytes = 210_000_000L,
+                cacheBytes = 10_000_000L,
+                activityName = "Main",
+                isSystemApp = false,
+            ),
+        )
+
+        val summary = computeStorageOverviewSummary(apps, totalStorageGb = 128f, usedStorageGb = 64f)
+        assertEquals(64f, summary.freeStorageGb, 0.001f)
+        assertEquals(1_310_000_000L, summary.totalAppsFootprintBytes)
+        assertEquals(410_000_000L, summary.totalAppBytes)
+        assertEquals(660_000_000L, summary.totalDataBytes)
+        assertEquals(240_000_000L, summary.totalCacheBytes)
+        assertEquals(3, summary.appCount)
+
+        val userOnlyLargest = filterAndSortStorageApps(apps, query = "", sortMode = StorageSortMode.LARGEST, hideSystemApps = true)
+        assertEquals(listOf("com.whatsapp", "com.spotify.music"), userOnlyLargest.map { it.packageName })
+
+        val allMostCache = filterAndSortStorageApps(apps, query = "", sortMode = StorageSortMode.MOST_CACHE, hideSystemApps = false)
+        assertEquals(listOf("com.android.chrome", "com.whatsapp", "com.spotify.music"), allMostCache.map { it.packageName })
+
+        val searched = filterAndSortStorageApps(apps, query = "chrome", sortMode = StorageSortMode.NAME_ASC, hideSystemApps = false)
+        assertEquals(listOf("com.android.chrome"), searched.map { it.packageName })
     }
 }

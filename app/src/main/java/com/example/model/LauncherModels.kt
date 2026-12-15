@@ -551,7 +551,70 @@ data class AppStorageInfo(
     val appBytes: Long,
     val dataBytes: Long,
     val cacheBytes: Long,
+    val activityName: String = "",
+    val isSystemApp: Boolean = false,
 )
+
+enum class StorageSortMode(val title: String) {
+    LARGEST("Largest"),
+    MOST_CACHE("Most Cache"),
+    NAME_ASC("A-Z"),
+}
+
+data class StorageOverviewSummary(
+    val appCount: Int,
+    val totalAppsFootprintBytes: Long,
+    val totalAppBytes: Long,
+    val totalDataBytes: Long,
+    val totalCacheBytes: Long,
+    val freeStorageGb: Float,
+)
+
+fun computeStorageOverviewSummary(
+    apps: List<AppStorageInfo>,
+    totalStorageGb: Float,
+    usedStorageGb: Float,
+): StorageOverviewSummary {
+    var codeSum = 0L
+    var dataSum = 0L
+    var cacheSum = 0L
+    var totalSum = 0L
+    for (item in apps) {
+        codeSum += item.appBytes.coerceAtLeast(0L)
+        dataSum += item.dataBytes.coerceAtLeast(0L)
+        cacheSum += item.cacheBytes.coerceAtLeast(0L)
+        totalSum += item.totalBytes.coerceAtLeast(0L)
+    }
+    val freeGb = (totalStorageGb - usedStorageGb).coerceAtLeast(0f)
+    return StorageOverviewSummary(
+        appCount = apps.size,
+        totalAppsFootprintBytes = totalSum,
+        totalAppBytes = codeSum,
+        totalDataBytes = dataSum,
+        totalCacheBytes = cacheSum,
+        freeStorageGb = freeGb,
+    )
+}
+
+fun filterAndSortStorageApps(
+    apps: List<AppStorageInfo>,
+    query: String,
+    sortMode: StorageSortMode,
+    hideSystemApps: Boolean,
+): List<AppStorageInfo> {
+    val q = query.trim().lowercase()
+    val filtered = apps.filter { item ->
+        (!hideSystemApps || !item.isSystemApp) &&
+            (q.isEmpty() || item.label.lowercase().contains(q) || item.packageName.lowercase().contains(q))
+    }
+    return when (sortMode) {
+        StorageSortMode.LARGEST -> filtered.sortedByDescending { it.totalBytes }
+        StorageSortMode.MOST_CACHE -> filtered.sortedWith(
+            compareByDescending<AppStorageInfo> { it.cacheBytes }.thenByDescending { it.totalBytes },
+        )
+        StorageSortMode.NAME_ASC -> filtered.sortedBy { it.label.lowercase() }
+    }
+}
 
 data class SystemWidgetProviderInfo(
     val providerComponent: android.content.ComponentName,

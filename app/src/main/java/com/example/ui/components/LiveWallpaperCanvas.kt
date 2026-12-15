@@ -5,6 +5,7 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.os.PowerManager
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -87,30 +88,44 @@ fun ProceduralWallpaperCanvas(
 @Composable
 fun LiveWallpaperCanvas(
     effect: LiveWallpaperEffect,
+    paused: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val tokens = LocalAliumTokens.current
+    val powerManager = remember(context) {
+        context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+    }
     var tiltX by remember { mutableFloatStateOf(0f) }
     var tiltY by remember { mutableFloatStateOf(0f) }
-    var isActive by remember {
+    var isPowerSaveMode by remember {
+        mutableStateOf(powerManager?.isPowerSaveMode == true)
+    }
+    var isResumed by remember {
         mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
     }
 
-    DisposableEffect(lifecycleOwner) {
+    DisposableEffect(lifecycleOwner, powerManager) {
         val observer = LifecycleEventObserver { _, event ->
-            isActive = when (event) {
-                Lifecycle.Event.ON_RESUME -> true
-                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> false
-                else -> isActive
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> {
+                    isResumed = true
+                    isPowerSaveMode = powerManager?.isPowerSaveMode == true
+                }
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> {
+                    isResumed = false
+                }
+                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    DisposableEffect(effect, isActive) {
+    val shouldAnimate = isResumed && !paused && !isPowerSaveMode
+
+    DisposableEffect(effect, shouldAnimate) {
         val sm = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
         val accel = sm?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
         val listener = object : SensorEventListener {
@@ -120,7 +135,7 @@ fun LiveWallpaperCanvas(
             }
             override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
         }
-        if (isActive && effect == LiveWallpaperEffect.STARFIELD_PARALLAX && sm != null && accel != null) {
+        if (shouldAnimate && effect == LiveWallpaperEffect.STARFIELD_PARALLAX && sm != null && accel != null) {
             sm.registerListener(listener, accel, SensorManager.SENSOR_DELAY_UI)
         }
         onDispose {
@@ -128,7 +143,7 @@ fun LiveWallpaperCanvas(
         }
     }
 
-    val phase = if (isActive) {
+    val phase = if (shouldAnimate) {
         val transition = rememberInfiniteTransition(label = "live_wallpaper")
         val animated by transition.animateFloat(
             initialValue = 0f,
@@ -157,6 +172,9 @@ fun LiveWallpaperCanvas(
             Triple(rnd.nextFloat(), rnd.nextFloat(), rnd.nextFloat() * 2f * PI.toFloat())
         }
     }
+
+    val nodePositions = remember { Array(nodes.size) { Offset.Zero } }
+    val auroraPaths = remember { Array(4) { Path() } }
 
     Canvas(
         modifier = modifier
@@ -195,43 +213,48 @@ fun LiveWallpaperCanvas(
             }
 
             LiveWallpaperEffect.NEON_PARTICLES -> {
-                val positions = nodes.map { (nx, ny, angle) ->
+                for (i in nodes.indices) {
+                    val (nx, ny, angle) = nodes[i]
                     val dx = cos(phase * 2f * PI.toFloat() + angle) * 38f
                     val dy = sin(phase * 2f * PI.toFloat() + angle * 1.3f) * 38f
-                    Offset(
+                    nodePositions[i] = Offset(
                         x = ((nx * w + dx) % w + w) % w,
                         y = ((ny * h + dy) % h + h) % h,
                     )
                 }
-                for (i in positions.indices) {
-                    for (j in i + 1 until positions.size) {
-                        val a = positions[i]
-                        val b = positions[j]
+                val maxDist = w * 0.28f
+                val maxDistSq = maxDist * maxDist
+                val lineStroke = 1.4.dp.toPx()
+                for (i in nodePositions.indices) {
+                    val a = nodePositions[i]
+                    for (j in i + 1 until nodePositions.size) {
+                        val b = nodePositions[j]
                         val distSq = (a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y)
-                        val maxDist = w * 0.28f
-                        if (distSq < maxDist * maxDist) {
+                        if (distSq < maxDistSq) {
                             val alpha = (1f - kotlin.math.sqrt(distSq) / maxDist) * 0.45f
                             drawLine(
                                 color = tokens.accentPrimary.copy(alpha = alpha),
                                 start = a,
                                 end = b,
-                                strokeWidth = 1.4.dp.toPx(),
+                                strokeWidth = lineStroke,
                             )
                         }
                     }
                 }
-                positions.forEachIndexed { idx, pos ->
+                val nodeRadius = 4.dp.toPx()
+                for (idx in nodePositions.indices) {
                     val c = if (idx % 2 == 0) tokens.accentPrimary else tokens.accentSecondary
-                    drawCircle(color = c.copy(alpha = 0.85f), radius = 4.dp.toPx(), center = pos)
+                    drawCircle(color = c.copy(alpha = 0.85f), radius = nodeRadius, center = nodePositions[idx])
                 }
             }
 
             LiveWallpaperEffect.AURORA_WAVES -> {
-                for (band in 0 until 4) {
-                    val path = Path()
+                val steps = 28
+                for (band in auroraPaths.indices) {
+                    val path = auroraPaths[band]
+                    path.reset()
                     val baseY = h * (0.28f + band * 0.16f)
                     path.moveTo(0f, baseY)
-                    val steps = 28
                     for (s in 0..steps) {
                         val x = w * s / steps
                         val wave = sin(s * 0.32f + phase * 2f * PI.toFloat() + band * 1.2f) * 58f
@@ -257,14 +280,16 @@ fun LiveWallpaperCanvas(
                     center = Offset(w / 2f, horizonY),
                     radius = w * 0.48f,
                 )
+                val vStroke = 1.3.dp.toPx()
                 for (i in -6..6) {
                     drawLine(
                         color = tokens.accentPrimary.copy(alpha = 0.35f),
                         start = Offset(w / 2f + i * 18f, horizonY),
                         end = Offset(w / 2f + i * w * 0.24f, h),
-                        strokeWidth = 1.3.dp.toPx(),
+                        strokeWidth = vStroke,
                     )
                 }
+                val hStroke = 1.2.dp.toPx()
                 for (row in 0 until 12) {
                     val t = ((row / 12f) + phase) % 1f
                     val y = horizonY + (h - horizonY) * (t * t)
@@ -272,7 +297,7 @@ fun LiveWallpaperCanvas(
                         color = tokens.accentSecondary.copy(alpha = 0.15f + t * 0.4f),
                         start = Offset(0f, y),
                         end = Offset(w, y),
-                        strokeWidth = 1.2.dp.toPx(),
+                        strokeWidth = hStroke,
                     )
                 }
             }

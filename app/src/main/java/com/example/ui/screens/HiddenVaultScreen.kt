@@ -76,6 +76,7 @@ import com.example.viewmodel.LauncherUiState
 fun HiddenVaultScreen(
     state: LauncherUiState,
     loadIcon: suspend (String, String) -> ImageBitmap?,
+    getCachedIcon: ((String, String) -> ImageBitmap?)? = null,
     onBack: () -> Unit,
     onSetPin: (String) -> Unit,
     onSetPattern: (String) -> Unit,
@@ -340,6 +341,7 @@ fun HiddenVaultScreen(
                                 showLabel = true,
                                 showNotificationDot = false,
                                 loadIcon = loadIcon,
+                                getCachedIcon = getCachedIcon,
                                 onClick = { onLaunchApp(app) },
                                 onLongClick = { onToggleHideApp(app.packageName) },
                                 labelColor = MaterialTheme.colorScheme.onBackground,
@@ -383,6 +385,7 @@ fun HiddenVaultScreen(
                                 showNotificationDot = false,
                                 isLocked = true,
                                 loadIcon = loadIcon,
+                                getCachedIcon = getCachedIcon,
                                 onClick = { onLaunchApp(app) },
                                 onLongClick = { onToggleLockApp(app.packageName) },
                                 labelColor = MaterialTheme.colorScheme.onBackground,
