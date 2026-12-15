@@ -7,6 +7,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -51,6 +52,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
@@ -76,6 +80,7 @@ fun GlobalSearchOverlay(
     BackHandler(onBack = onBack)
 
     val context = LocalContext.current
+    val closeThresholdPx = with(LocalDensity.current) { 54.dp.toPx() }
     var query by remember { mutableStateOf("") }
     val tokens = LocalAliumTokens.current
 
@@ -113,6 +118,10 @@ fun GlobalSearchOverlay(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background.copy(alpha = 0.95f))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+            ) {}
             .statusBarsPadding()
             .navigationBarsPadding()
             .padding(horizontal = 16.dp)
@@ -121,6 +130,23 @@ fun GlobalSearchOverlay(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .pointerInput(Unit) {
+                    var totalDy = 0f
+                    var dismissed = false
+                    detectVerticalDragGestures(
+                        onDragStart = {
+                            totalDy = 0f
+                            dismissed = false
+                        },
+                        onVerticalDrag = { _, dy ->
+                            totalDy += dy
+                            if (!dismissed && totalDy > closeThresholdPx) {
+                                dismissed = true
+                                onBack()
+                            }
+                        },
+                    )
+                }
                 .padding(top = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {

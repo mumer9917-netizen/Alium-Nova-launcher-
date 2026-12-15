@@ -11,6 +11,7 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -56,6 +57,7 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
@@ -138,6 +140,7 @@ private fun AliumNovaRoot(
     viewModel: LauncherViewModel,
 ) {
     val context = LocalContext.current
+    val hostView = LocalView.current
     val density = LocalDensity.current
     val snackbarHostState = remember { SnackbarHostState() }
     val dropTargets = remember { LauncherDropTargets() }
@@ -146,7 +149,10 @@ private fun AliumNovaRoot(
     val dragLiftPx = with(density) { 28.dp.toPx() }
 
     LaunchedEffect(state.destination) {
-        if (state.destination != LauncherDestination.HOME) {
+        if (state.destination != LauncherDestination.HOME &&
+            state.destination != LauncherDestination.APP_DRAWER &&
+            state.destination != LauncherDestination.GLOBAL_SEARCH
+        ) {
             dropTargets.clearTransient()
         }
     }
@@ -154,7 +160,7 @@ private fun AliumNovaRoot(
     val defaultLauncherRequester = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult(),
     ) {
-        viewModel.refreshSystemCapabilities()
+        viewModel.refreshSystemCapabilities(force = true)
     }
 
     val widgetBindLauncher = rememberLauncherForActivityResult(
@@ -233,6 +239,7 @@ private fun AliumNovaRoot(
                                         resolveLauncherDrop(
                                             dropPos = releasePos,
                                             visualLiftPx = dragLiftPx,
+                                            dockSlotCount = state.settings.dockSlotCount,
                                             dropTargets = dropTargets,
                                             viewModel = viewModel,
                                         )
@@ -253,159 +260,175 @@ private fun AliumNovaRoot(
                     pausedLiveWallpaper = state.destination != LauncherDestination.HOME,
                 )
 
-                AnimatedContent(
-                    targetState = state.destination,
-                    transitionSpec = {
-                        if (currentDragState.value != null) {
-                            fadeIn(tween(80)) togetherWith fadeOut(tween(80))
-                        } else {
-                            when (targetState) {
-                                LauncherDestination.APP_DRAWER,
-                                LauncherDestination.GLOBAL_SEARCH ->
-                                    (slideInVertically(
-                                        animationSpec = tween(150, easing = FastOutSlowInEasing),
-                                    ) { (it * 0.45f).roundToInt() } + fadeIn(tween(120))) togetherWith
-                                        fadeOut(tween(110))
+                val showHomeBase = state.destination == LauncherDestination.HOME ||
+                    state.destination == LauncherDestination.APP_DRAWER ||
+                    state.destination == LauncherDestination.GLOBAL_SEARCH
 
-                                LauncherDestination.HOME ->
-                                    (scaleIn(
-                                        initialScale = 0.985f,
-                                        animationSpec = tween(130, easing = FastOutSlowInEasing),
-                                    ) + fadeIn(tween(120))) togetherWith (slideOutVertically(
-                                        animationSpec = tween(135, easing = FastOutSlowInEasing),
-                                    ) { (it * 0.25f).roundToInt() } + fadeOut(tween(110)))
+                // Keep Home mounted under App Drawer & Global Search for instant, zero-rebuild transitions!
+                if (showHomeBase) {
+                    HomeWorkspaceScreen(
+                        state = state,
+                        widgetHost = viewModel.widgetHost,
+                        dropTargets = dropTargets,
+                        loadIcon = viewModel::loadIconBitmap,
+                        getCachedIcon = viewModel::getCachedIconSync,
+                        onSetActivePage = viewModel::setActiveDesktopPage,
+                        onLaunchApp = { app, bounds ->
+                            viewModel.launchApp(app, hostView = hostView, sourceBounds = bounds)
+                        },
+                        onLongPressApp = viewModel::showAppContextMenu,
+                        onOpenFolder = viewModel::openFolder,
+                        onNavigate = viewModel::navigateTo,
+                        onSetEditMode = viewModel::setEditMode,
+                        onOpenControlCenter = { viewModel.setShowControlCenter(true) },
+                        onRemoveDesktopItem = viewModel::removeDesktopItem,
+                        onOpenWidgetPicker = { viewModel.setShowWidgetPicker(true) },
+                        onOpenEffectsPicker = { viewModel.setShowEffectsPicker(true) },
+                        onAddDesktopPage = viewModel::addDesktopPage,
+                        onRemoveDesktopPage = viewModel::removeDesktopPage,
+                        onSetDefaultHomePage = viewModel::setDefaultHomePage,
+                        onEditDock = { viewModel.setAppPickerTarget(AppPickerTarget.EditDock) },
+                        onDockSwipeUp = viewModel::handleDockSwipeUp,
+                        onExecuteGesture = viewModel::handleGesture,
+                        onOpenClock = viewModel::openSystemClock,
+                        onRefreshWeather = viewModel::refreshWeather,
+                        onRefreshTelemetry = { viewModel.refreshSystemCapabilities(force = true) },
+                        onToggleFlashlight = viewModel::toggleFlashlight,
+                        onOpenSystemSettings = viewModel::openSystemSettings,
+                        onRequestSetDefaultLauncher = {
+                            defaultLauncherRequester.launch(viewModel.createDefaultLauncherIntent())
+                        },
+                        onDismissOnboarding = viewModel::dismissOnboarding,
+                        onUpdateHubNote = viewModel::updateQuickHubNote,
+                        onStartDragDesktopItem = viewModel::startDragDesktopItem,
+                        onStartDragDockApp = viewModel::startDragFromDock,
+                    )
+                }
 
-                                else ->
-                                    (scaleIn(
-                                        initialScale = 0.97f,
-                                        animationSpec = tween(140, easing = FastOutSlowInEasing),
-                                    ) + fadeIn(tween(130))) togetherWith fadeOut(tween(100))
-                            }
+                AnimatedVisibility(
+                    visible = state.destination == LauncherDestination.APP_DRAWER,
+                    enter = slideInVertically(
+                        animationSpec = tween(115, easing = FastOutSlowInEasing),
+                    ) { (it * 0.28f).roundToInt() } + fadeIn(tween(95)),
+                    exit = slideOutVertically(
+                        animationSpec = tween(105, easing = FastOutSlowInEasing),
+                    ) { (it * 0.24f).roundToInt() } + fadeOut(tween(85)),
+                    label = "app_drawer_overlay",
+                ) {
+                    AppDrawerScreen(
+                        state = state,
+                        loadIcon = viewModel::loadIconBitmap,
+                        getCachedIcon = viewModel::getCachedIconSync,
+                        onBack = { viewModel.navigateTo(LauncherDestination.HOME) },
+                        onLaunchApp = { app, bounds ->
+                            viewModel.launchApp(app, hostView = hostView, sourceBounds = bounds)
+                        },
+                        onLongPressApp = { app -> viewModel.showAppContextMenu(app, null) },
+                        onStartDragFromDrawer = viewModel::startDragFromDrawer,
+                        onNavigate = viewModel::navigateTo,
+                        onSelectLayoutMode = { mode ->
+                            viewModel.updateSettings { it.copy(drawerLayoutMode = mode) }
+                        },
+                    )
+                }
+
+                AnimatedVisibility(
+                    visible = state.destination == LauncherDestination.GLOBAL_SEARCH,
+                    enter = slideInVertically(
+                        animationSpec = tween(110, easing = FastOutSlowInEasing),
+                    ) { (it * 0.22f).roundToInt() } + fadeIn(tween(90)),
+                    exit = slideOutVertically(
+                        animationSpec = tween(100, easing = FastOutSlowInEasing),
+                    ) { (it * 0.20f).roundToInt() } + fadeOut(tween(80)),
+                    label = "global_search_overlay",
+                ) {
+                    GlobalSearchOverlay(
+                        state = state,
+                        loadIcon = viewModel::loadIconBitmap,
+                        getCachedIcon = viewModel::getCachedIconSync,
+                        onBack = { viewModel.navigateTo(LauncherDestination.HOME) },
+                        onSearchContacts = viewModel::searchContacts,
+                        onRefreshCapabilities = { viewModel.refreshSystemCapabilities(force = true) },
+                        onLaunchApp = { app -> viewModel.launchApp(app, hostView = hostView) },
+                        onOpenSystemSettings = viewModel::openSystemSettings,
+                        onWebSearch = viewModel::openWebSearch,
+                    )
+                }
+
+                if (!showHomeBase) {
+                    AnimatedContent(
+                        targetState = state.destination,
+                        transitionSpec = {
+                            (scaleIn(
+                                initialScale = 0.97f,
+                                animationSpec = tween(120, easing = FastOutSlowInEasing),
+                            ) + fadeIn(tween(110))) togetherWith fadeOut(tween(90))
+                        },
+                        label = "secondary_destination",
+                    ) { destination ->
+                        when (destination) {
+                            LauncherDestination.THEMES_AND_ICONS -> ThemesAndIconsScreen(
+                                state = state,
+                                loadIcon = viewModel::loadIconBitmap,
+                                getCachedIcon = viewModel::getCachedIconSync,
+                                onBack = { viewModel.navigateTo(LauncherDestination.HOME) },
+                                onApplyTheme = viewModel::applyThemePreset,
+                                onSaveDiyTheme = viewModel::saveAndApplyDiyTheme,
+                                onSelectBuiltInWallpaper = viewModel::selectBuiltInWallpaper,
+                                onSelectCustomWallpaperUri = viewModel::selectCustomWallpaper,
+                                onSelectLiveWallpaper = { effect ->
+                                    viewModel.updateSettings { it.copy(liveWallpaperEffect = effect) }
+                                },
+                                onApplyWallpaperToSystem = viewModel::applyBuiltInWallpaperToSystem,
+                                onUpdateSettings = viewModel::updateSettings,
+                                onSelectIconPack = viewModel::selectIconPack,
+                            )
+
+                            LauncherDestination.HIDDEN_VAULT -> HiddenVaultScreen(
+                                state = state,
+                                loadIcon = viewModel::loadIconBitmap,
+                                getCachedIcon = viewModel::getCachedIconSync,
+                                onBack = { viewModel.navigateTo(LauncherDestination.HOME) },
+                                onSetPin = viewModel::setVaultPin,
+                                onSetPattern = viewModel::setVaultPattern,
+                                onVerifyPin = viewModel::verifyVaultPin,
+                                onVerifyPattern = viewModel::verifyVaultPattern,
+                                onBiometricSuccess = viewModel::unlockVaultBiometric,
+                                onSelectLockMode = { mode ->
+                                    viewModel.updateSettings { it.copy(vaultLockMode = mode) }
+                                },
+                                onLaunchApp = { app -> viewModel.launchApp(app, bypassLock = true, hostView = hostView) },
+                                onToggleHideApp = viewModel::toggleAppHidden,
+                                onToggleLockApp = viewModel::toggleAppLocked,
+                            )
+
+                            LauncherDestination.STORAGE_INSPECTOR -> StorageInspectorScreen(
+                                state = state,
+                                loadIcon = viewModel::loadIconBitmap,
+                                getCachedIcon = viewModel::getCachedIconSync,
+                                onBack = { viewModel.navigateTo(LauncherDestination.HOME) },
+                                onRefresh = viewModel::refreshStorageInspector,
+                                onOpenAppStorageInfo = viewModel::openPackageAppInfo,
+                            )
+
+                            LauncherDestination.SETTINGS -> SettingsScreen(
+                                state = state,
+                                onBack = { viewModel.navigateTo(LauncherDestination.HOME) },
+                                onNavigate = viewModel::navigateTo,
+                                onRequestSetDefaultLauncher = {
+                                    defaultLauncherRequester.launch(viewModel.createDefaultLauncherIntent())
+                                },
+                                onUpdateSettings = viewModel::updateSettings,
+                                onUpdateWeatherCity = viewModel::updateWeatherCity,
+                                onExportBackupJson = viewModel::exportBackupJson,
+                                onImportBackupJson = viewModel::importBackupJson,
+                                onShowMessage = viewModel::showBanner,
+                                onResetDesktop = viewModel::resetDesktopToDefaults,
+                                onResetAll = viewModel::resetAllLauncherSettings,
+                            )
+
+                            else -> Unit
                         }
-                    },
-                    label = "launcher_destination",
-                ) { destination ->
-                    when (destination) {
-                        LauncherDestination.HOME -> HomeWorkspaceScreen(
-                            state = state,
-                            widgetHost = viewModel.widgetHost,
-                            dropTargets = dropTargets,
-                            loadIcon = viewModel::loadIconBitmap,
-                            getCachedIcon = viewModel::getCachedIconSync,
-                            onSetActivePage = viewModel::setActiveDesktopPage,
-                            onLaunchApp = { app -> viewModel.launchApp(app) },
-                            onLongPressApp = viewModel::showAppContextMenu,
-                            onOpenFolder = viewModel::openFolder,
-                            onNavigate = viewModel::navigateTo,
-                            onSetEditMode = viewModel::setEditMode,
-                            onOpenControlCenter = { viewModel.setShowControlCenter(true) },
-                            onRemoveDesktopItem = viewModel::removeDesktopItem,
-                            onOpenWidgetPicker = { viewModel.setShowWidgetPicker(true) },
-                            onOpenEffectsPicker = { viewModel.setShowEffectsPicker(true) },
-                            onAddDesktopPage = viewModel::addDesktopPage,
-                            onRemoveDesktopPage = viewModel::removeDesktopPage,
-                            onSetDefaultHomePage = viewModel::setDefaultHomePage,
-                            onEditDock = { viewModel.setAppPickerTarget(AppPickerTarget.EditDock) },
-                            onDockSwipeUp = viewModel::handleDockSwipeUp,
-                            onExecuteGesture = viewModel::handleGesture,
-                            onOpenClock = viewModel::openSystemClock,
-                            onRefreshWeather = viewModel::refreshWeather,
-                            onRefreshTelemetry = viewModel::refreshSystemCapabilities,
-                            onToggleFlashlight = viewModel::toggleFlashlight,
-                            onOpenSystemSettings = viewModel::openSystemSettings,
-                            onRequestSetDefaultLauncher = {
-                                defaultLauncherRequester.launch(viewModel.createDefaultLauncherIntent())
-                            },
-                            onDismissOnboarding = viewModel::dismissOnboarding,
-                            onUpdateHubNote = viewModel::updateQuickHubNote,
-                            onStartDragDesktopItem = viewModel::startDragDesktopItem,
-                        )
-
-                        LauncherDestination.APP_DRAWER -> AppDrawerScreen(
-                            state = state,
-                            loadIcon = viewModel::loadIconBitmap,
-                            getCachedIcon = viewModel::getCachedIconSync,
-                            onBack = { viewModel.navigateTo(LauncherDestination.HOME) },
-                            onLaunchApp = { app -> viewModel.launchApp(app) },
-                            onLongPressApp = { app -> viewModel.showAppContextMenu(app, null) },
-                            onStartDragFromDrawer = viewModel::startDragFromDrawer,
-                            onNavigate = viewModel::navigateTo,
-                            onSelectLayoutMode = { mode ->
-                                viewModel.updateSettings { it.copy(drawerLayoutMode = mode) }
-                            },
-                        )
-
-                        LauncherDestination.THEMES_AND_ICONS -> ThemesAndIconsScreen(
-                            state = state,
-                            loadIcon = viewModel::loadIconBitmap,
-                            getCachedIcon = viewModel::getCachedIconSync,
-                            onBack = { viewModel.navigateTo(LauncherDestination.HOME) },
-                            onApplyTheme = viewModel::applyThemePreset,
-                            onSaveDiyTheme = viewModel::saveAndApplyDiyTheme,
-                            onSelectBuiltInWallpaper = viewModel::selectBuiltInWallpaper,
-                            onSelectCustomWallpaperUri = viewModel::selectCustomWallpaper,
-                            onSelectLiveWallpaper = { effect ->
-                                viewModel.updateSettings { it.copy(liveWallpaperEffect = effect) }
-                            },
-                            onApplyWallpaperToSystem = viewModel::applyBuiltInWallpaperToSystem,
-                            onUpdateSettings = viewModel::updateSettings,
-                            onSelectIconPack = viewModel::selectIconPack,
-                        )
-
-                        LauncherDestination.HIDDEN_VAULT -> HiddenVaultScreen(
-                            state = state,
-                            loadIcon = viewModel::loadIconBitmap,
-                            getCachedIcon = viewModel::getCachedIconSync,
-                            onBack = { viewModel.navigateTo(LauncherDestination.HOME) },
-                            onSetPin = viewModel::setVaultPin,
-                            onSetPattern = viewModel::setVaultPattern,
-                            onVerifyPin = viewModel::verifyVaultPin,
-                            onVerifyPattern = viewModel::verifyVaultPattern,
-                            onBiometricSuccess = viewModel::unlockVaultBiometric,
-                            onSelectLockMode = { mode ->
-                                viewModel.updateSettings { it.copy(vaultLockMode = mode) }
-                            },
-                            onLaunchApp = { app -> viewModel.launchApp(app, bypassLock = true) },
-                            onToggleHideApp = viewModel::toggleAppHidden,
-                            onToggleLockApp = viewModel::toggleAppLocked,
-                        )
-
-                        LauncherDestination.GLOBAL_SEARCH -> GlobalSearchOverlay(
-                            state = state,
-                            loadIcon = viewModel::loadIconBitmap,
-                            getCachedIcon = viewModel::getCachedIconSync,
-                            onBack = { viewModel.navigateTo(LauncherDestination.HOME) },
-                            onSearchContacts = viewModel::searchContacts,
-                            onRefreshCapabilities = viewModel::refreshSystemCapabilities,
-                            onLaunchApp = { app -> viewModel.launchApp(app) },
-                            onOpenSystemSettings = viewModel::openSystemSettings,
-                            onWebSearch = viewModel::openWebSearch,
-                        )
-
-                        LauncherDestination.STORAGE_INSPECTOR -> StorageInspectorScreen(
-                            state = state,
-                            loadIcon = viewModel::loadIconBitmap,
-                            getCachedIcon = viewModel::getCachedIconSync,
-                            onBack = { viewModel.navigateTo(LauncherDestination.HOME) },
-                            onRefresh = viewModel::refreshStorageInspector,
-                            onOpenAppStorageInfo = viewModel::openPackageAppInfo,
-                        )
-
-                        LauncherDestination.SETTINGS -> SettingsScreen(
-                            state = state,
-                            onBack = { viewModel.navigateTo(LauncherDestination.HOME) },
-                            onNavigate = viewModel::navigateTo,
-                            onRequestSetDefaultLauncher = {
-                                defaultLauncherRequester.launch(viewModel.createDefaultLauncherIntent())
-                            },
-                            onUpdateSettings = viewModel::updateSettings,
-                            onUpdateWeatherCity = viewModel::updateWeatherCity,
-                            onExportBackupJson = viewModel::exportBackupJson,
-                            onImportBackupJson = viewModel::importBackupJson,
-                            onShowMessage = viewModel::showBanner,
-                            onResetDesktop = viewModel::resetDesktopToDefaults,
-                            onResetAll = viewModel::resetAllLauncherSettings,
-                        )
                     }
                 }
 
@@ -459,7 +482,7 @@ private fun AliumNovaRoot(
                 onDismiss = { viewModel.showAppContextMenu(null) },
                 onLaunch = {
                     viewModel.showAppContextMenu(null)
-                    viewModel.launchApp(contextApp)
+                    viewModel.launchApp(contextApp, hostView = hostView)
                 },
                 onLaunchQuickShortcut = { shortcutId ->
                     viewModel.launchAppQuickShortcut(contextApp.packageName, shortcutId)
@@ -544,7 +567,7 @@ private fun AliumNovaRoot(
                 onVerifyPattern = viewModel::verifyVaultPattern,
                 onUnlocked = {
                     viewModel.dismissPendingLockedApp()
-                    viewModel.launchApp(lockedApp, bypassLock = true)
+                    viewModel.launchApp(lockedApp, bypassLock = true, hostView = hostView)
                 },
                 onDismiss = viewModel::dismissPendingLockedApp,
             )
@@ -578,7 +601,7 @@ private fun AliumNovaRoot(
                     folderColumns = state.settings.folderColumns,
                     loadIcon = viewModel::loadIconBitmap,
                     onDismiss = { viewModel.openFolder(null) },
-                    onLaunchApp = { app -> viewModel.launchApp(app) },
+                    onLaunchApp = { app -> viewModel.launchApp(app, hostView = hostView) },
                     onRemoveApp = { key -> viewModel.removeAppFromFolder(folder.id, key) },
                     onRenameFolder = { newName -> viewModel.renameFolder(folder.id, newName) },
                     onAddAppsClick = {
@@ -668,6 +691,7 @@ private fun AliumNovaRoot(
 private fun resolveLauncherDrop(
     dropPos: Offset,
     visualLiftPx: Float,
+    dockSlotCount: Int,
     dropTargets: LauncherDropTargets,
     viewModel: LauncherViewModel,
 ) {
@@ -683,10 +707,20 @@ private fun resolveLauncherDrop(
     }
 
     // 2. Check Dock slots & Dock bar area
-    if (dropTargets.dockAreaBounds != Rect.Zero && dropTargets.dockAreaBounds.contains(dropPos)) {
-        val dockSlot = dropTargets.dockSlotBounds.entries
-            .filter { (_, rect) -> rect != Rect.Zero }
-            .minByOrNull { (_, rect) -> (rect.center - dropPos).getDistance() }
+    val dockHit = dropTargets.dockAreaBounds != Rect.Zero &&
+        (dropTargets.dockAreaBounds.contains(liftedPos) || dropTargets.dockAreaBounds.contains(dropPos))
+    if (dockHit) {
+        val dockTargetPos = if (dropTargets.dockAreaBounds.contains(liftedPos)) liftedPos else dropPos
+        val pageStart = dropTargets.currentDockPage * dockSlotCount
+        val pageEnd = pageStart + dockSlotCount
+        val activeDockSlots = dropTargets.dockSlotBounds.entries
+            .filter { (idx, rect) -> idx in pageStart until pageEnd && rect != Rect.Zero }
+            .ifEmpty {
+                dropTargets.dockSlotBounds.entries.filter { (_, rect) -> rect != Rect.Zero }
+            }
+        val dockSlot = activeDockSlots.minByOrNull { (_, rect) ->
+            (rect.center - dockTargetPos).getDistance()
+        }
         viewModel.finishDragOnDock(dockSlot?.key)
         return
     }

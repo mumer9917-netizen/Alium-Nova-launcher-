@@ -7,8 +7,11 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
+import android.view.View
 import androidx.annotation.DrawableRes
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -39,11 +42,14 @@ import com.example.service.AliumAccessibilityService
 import com.example.service.AliumNotificationListenerService
 import com.example.widget.LauncherWidgetHost
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -65,6 +71,7 @@ data class LauncherDragState(
     val folder: DesktopItem.AppFolder? = null,
     val desktopItemId: String? = null,
     val fromDrawer: Boolean = false,
+    val fromDockIndex: Int? = null,
     val keepEditModeOnDrop: Boolean = false,
     val pointerInRoot: Offset = Offset.Zero,
 )
@@ -134,6 +141,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     val uiState: StateFlow<LauncherUiState> = _uiState.asStateFlow()
 
     private val _allInstalledApps = MutableStateFlow<List<InstalledAppInfo>>(emptyList())
+    @Volatile private var lastCapabilitiesRefreshMs = 0L
+    @Volatile private var lastTelemetryRefreshMs = 0L
 
     private val packageReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -144,6 +153,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     init {
         registerPackageListener()
         observeData()
+        observeFrequentApps()
         observeUnreadCounts()
         refreshAppsAndIconPacks()
         refreshWeather()
@@ -208,18 +218,13 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 _allInstalledApps,
                 prefsRepo.desktopItemsFlow,
                 prefsRepo.dockComponentsFlow,
-                prefsRepo.launchCountsFlow,
-            ) { settings, apps, savedDesktop, savedDock, launchCounts ->
+            ) { settings, apps, savedDesktop, savedDock ->
                 appRepo.setIconConfig(settings.selectedIconPackPackage, settings.perAppCustomIcons)
 
                 val visible = apps.filter { it.packageName !in settings.hiddenPackages }
                 val smartMap = SmartCategory.entries
                     .associateWith { cat -> visible.filter { it.category == cat } }
                     .filterValues { it.isNotEmpty() }
-
-                val frequent = visible
-                    .sortedByDescending { launchCounts[it.componentKey] ?: 0 }
-                    .take(5)
 
                 val maxDockApps = settings.dockSlotCount * settings.dockPagesCount
                 val dock = resolveDockApps(visible, savedDock, maxDockApps)
@@ -228,9 +233,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                     settings.desktopColumns,
                 )
 
-                Triple(settings, Triple(visible, smartMap, frequent), Triple(dock, desktop, apps))
-            }.collect { (settings, appTriple, layoutTriple) ->
-                val (visible, smartMap, frequent) = appTriple
+                Triple(settings, Pair(visible, smartMap), Triple(dock, desktop, apps))
+            }.collect { (settings, appPair, layoutTriple) ->
+                val (visible, smartMap) = appPair
                 val (dock, desktop, allApps) = layoutTriple
                 _uiState.update { state ->
                     state.copy(
@@ -238,11 +243,30 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                         settings = settings,
                         allApps = allApps,
                         visibleApps = visible,
-                        frequentApps = frequent,
                         smartFolders = smartMap,
                         desktopItems = desktop,
                         dockApps = dock,
                     )
+                }
+            }
+        }
+    }
+
+    private fun observeFrequentApps() {
+        viewModelScope.launch {
+            combine(
+                _allInstalledApps,
+                prefsRepo.settingsFlow.map { it.hiddenPackages }.distinctUntilChanged(),
+                prefsRepo.launchCountsFlow,
+            ) { apps, hiddenPackages, launchCounts ->
+                apps.asSequence()
+                    .filter { it.packageName !in hiddenPackages }
+                    .sortedByDescending { launchCounts[it.componentKey] ?: 0 }
+                    .take(5)
+                    .toList()
+            }.collect { frequent ->
+                _uiState.update { state ->
+                    if (state.frequentApps == frequent) state else state.copy(frequentApps = frequent)
                 }
             }
         }
@@ -299,20 +323,27 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun refreshSystemCapabilities() {
-        val ctx = getApplication<Application>()
-        _uiState.update {
-            it.copy(
-                isDefaultLauncher = appRepo.isDefaultLauncher(),
-                notificationAccessGranted = AliumNotificationListenerService.isPermissionGranted(ctx),
-                accessibilityLockGranted = AliumAccessibilityService.isServiceEnabled(),
-                contactsPermissionGranted = ContactsAndStorageHelper.hasContactsPermission(ctx),
-                usageStatsGranted = ContactsAndStorageHelper.hasUsageStatsPermission(ctx),
-            )
+    fun refreshSystemCapabilities(force: Boolean = false) {
+        val now = SystemClock.elapsedRealtime()
+        if (force || now - lastCapabilitiesRefreshMs >= 2_000L) {
+            lastCapabilitiesRefreshMs = now
+            val ctx = getApplication<Application>()
+            _uiState.update {
+                it.copy(
+                    isDefaultLauncher = appRepo.isDefaultLauncher(),
+                    notificationAccessGranted = AliumNotificationListenerService.isPermissionGranted(ctx),
+                    accessibilityLockGranted = AliumAccessibilityService.isServiceEnabled(),
+                    contactsPermissionGranted = ContactsAndStorageHelper.hasContactsPermission(ctx),
+                    usageStatsGranted = ContactsAndStorageHelper.hasUsageStatsPermission(ctx),
+                )
+            }
         }
-        viewModelScope.launch(Dispatchers.IO) {
-            val telemetry = appRepo.readDeviceTelemetry()
-            _uiState.update { it.copy(telemetry = telemetry) }
+        if (force || now - lastTelemetryRefreshMs >= 10_000L) {
+            lastTelemetryRefreshMs = now
+            viewModelScope.launch(Dispatchers.IO) {
+                val telemetry = appRepo.readDeviceTelemetry()
+                _uiState.update { it.copy(telemetry = telemetry) }
+            }
         }
     }
 
@@ -555,22 +586,34 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun launchApp(app: InstalledAppInfo, bypassLock: Boolean = false) {
+    fun launchApp(
+        app: InstalledAppInfo,
+        bypassLock: Boolean = false,
+        hostView: View? = null,
+        sourceBounds: Rect? = null,
+    ) {
         val settings = _uiState.value.settings
         val hasVaultSecret = settings.vaultPinHash != null || settings.vaultPatternHash != null
         if (!bypassLock && app.packageName in settings.lockedPackages && hasVaultSecret) {
             _uiState.update { it.copy(pendingLockedApp = app) }
             return
         }
-        viewModelScope.launch {
+        val launched = appRepo.launchApp(
+            packageName = app.packageName,
+            activityName = app.activityName,
+            hostView = hostView,
+            sourceBounds = sourceBounds,
+        )
+        if (!launched) {
+            _uiState.update { it.copy(statusBannerMessage = "Unable to launch ${app.label}") }
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            delay(450L)
             prefsRepo.incrementLaunchCount(app.componentKey)
             if (app.packageName !in settings.seenPackages) {
                 prefsRepo.updateSettings { it.copy(seenPackages = it.seenPackages + app.packageName) }
             }
-        }
-        val launched = appRepo.launchApp(app.packageName, app.activityName)
-        if (!launched) {
-            _uiState.update { it.copy(statusBannerMessage = "Unable to launch ${app.label}") }
         }
     }
 
@@ -650,6 +693,28 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun startDragFromDock(
+        app: InstalledAppInfo,
+        dockIndex: Int,
+        pointerInRoot: Offset,
+    ) {
+        _uiState.update {
+            it.copy(
+                isEditMode = true,
+                contextMenuApp = null,
+                showControlCenter = false,
+                openFolderId = null,
+                dragState = LauncherDragState(
+                    app = app,
+                    fromDockIndex = dockIndex,
+                    fromDrawer = false,
+                    keepEditModeOnDrop = it.isEditMode,
+                    pointerInRoot = pointerInRoot,
+                ),
+            )
+        }
+    }
+
     fun startDragDesktopItem(
         item: DesktopItem,
         app: InstalledAppInfo?,
@@ -709,7 +774,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 it.pageIndex == targetPage && slotOf(it) == targetSlot
             }
 
-            if (drag.fromDrawer && drag.app != null) {
+            if ((drag.fromDrawer || drag.fromDockIndex != null) && drag.app != null) {
                 val app = drag.app
                 if (occupyingIdx >= 0) {
                     val occupant = all[occupyingIdx]
@@ -726,7 +791,6 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                         )
                         all[occupyingIdx] = folder
                         prefsRepo.saveDesktopItems(all)
-                        return@launch
                     } else if (mergeIntoFolder && occupant is DesktopItem.AppFolder) {
                         if (app.componentKey !in occupant.appComponentKeys) {
                             all[occupyingIdx] = occupant.copy(
@@ -734,20 +798,38 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                             )
                             prefsRepo.saveDesktopItems(all)
                         }
-                        return@launch
+                    } else {
+                        val freeSlot = findNextFreeSlot(all, targetPage, cols)
+                        all.add(
+                            DesktopItem.AppShortcut(
+                                id = UUID.randomUUID().toString(),
+                                pageIndex = targetPage,
+                                packageName = app.packageName,
+                                activityName = app.activityName,
+                                slotIndex = freeSlot,
+                            ),
+                        )
+                        prefsRepo.saveDesktopItems(all)
+                    }
+                } else {
+                    all.add(
+                        DesktopItem.AppShortcut(
+                            id = UUID.randomUUID().toString(),
+                            pageIndex = targetPage,
+                            packageName = app.packageName,
+                            activityName = app.activityName,
+                            slotIndex = targetSlot,
+                        ),
+                    )
+                    prefsRepo.saveDesktopItems(all)
+                }
+
+                if (drag.fromDockIndex != null) {
+                    val dockKeys = _uiState.value.dockApps.map { it.componentKey }.toMutableList()
+                    if (dockKeys.remove(app.componentKey)) {
+                        prefsRepo.saveDockComponents(dockKeys)
                     }
                 }
-                val freeSlot = if (occupyingIdx < 0) targetSlot else findNextFreeSlot(all, targetPage, cols)
-                all.add(
-                    DesktopItem.AppShortcut(
-                        id = UUID.randomUUID().toString(),
-                        pageIndex = targetPage,
-                        packageName = app.packageName,
-                        activityName = app.activityName,
-                        slotIndex = freeSlot,
-                    ),
-                )
-                prefsRepo.saveDesktopItems(all)
                 return@launch
             }
 
@@ -817,14 +899,64 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             val maxDock = _uiState.value.settings.let { it.dockSlotCount * it.dockPagesCount }
             val currentKeys = _uiState.value.dockApps.map { it.componentKey }.toMutableList()
-            currentKeys.remove(app.componentKey)
-            val safeIdx = (dockInsertIndex ?: currentKeys.size).coerceIn(0, currentKeys.size)
-            currentKeys.add(safeIdx, app.componentKey)
-            while (currentKeys.size > maxDock) {
-                currentKeys.removeAt(currentKeys.lastIndex)
+            val existingDockIdx = currentKeys.indexOf(app.componentKey)
+
+            if (drag.fromDockIndex != null || existingDockIdx >= 0) {
+                // Reorder cleanly inside the Dock
+                val removeIdx = if (existingDockIdx >= 0) existingDockIdx else drag.fromDockIndex
+                if (removeIdx != null && removeIdx in currentKeys.indices) {
+                    currentKeys.removeAt(removeIdx)
+                }
+                val safeIdx = (dockInsertIndex ?: currentKeys.size).coerceIn(0, currentKeys.size)
+                currentKeys.add(safeIdx, app.componentKey)
+                prefsRepo.saveDockComponents(currentKeys)
+                if (drag.desktopItemId != null) {
+                    val remainingDesktop = _uiState.value.desktopItems.filterNot { it.id == drag.desktopItemId }
+                    prefsRepo.saveDesktopItems(remainingDesktop)
+                }
+                return@launch
             }
+
+            if (currentKeys.size < maxDock) {
+                val safeIdx = (dockInsertIndex ?: currentKeys.size).coerceIn(0, currentKeys.size)
+                currentKeys.add(safeIdx, app.componentKey)
+                prefsRepo.saveDockComponents(currentKeys)
+                if (drag.desktopItemId != null) {
+                    val remainingDesktop = _uiState.value.desktopItems.filterNot { it.id == drag.desktopItemId }
+                    prefsRepo.saveDesktopItems(remainingDesktop)
+                }
+                showBanner("Added ${app.label} to Dock")
+                return@launch
+            }
+
+            // Dock is full: replace target slot (and swap displaced app onto Desktop if dragged from Desktop!)
+            val replaceIdx = (dockInsertIndex ?: currentKeys.lastIndex).coerceIn(0, currentKeys.lastIndex)
+            val displacedKey = currentKeys[replaceIdx]
+            currentKeys[replaceIdx] = app.componentKey
             prefsRepo.saveDockComponents(currentKeys)
-            showBanner("Added ${app.label} to Dock")
+
+            if (drag.desktopItemId != null) {
+                val parts = displacedKey.split('/', limit = 2)
+                val updatedDesktop = if (parts.size == 2) {
+                    _uiState.value.desktopItems.map { item ->
+                        if (item.id == drag.desktopItemId && item is DesktopItem.AppShortcut) {
+                            item.copy(
+                                packageName = parts[0],
+                                activityName = parts[1],
+                                customLabel = null,
+                            )
+                        } else {
+                            item
+                        }
+                    }
+                } else {
+                    _uiState.value.desktopItems.filterNot { it.id == drag.desktopItemId }
+                }
+                prefsRepo.saveDesktopItems(updatedDesktop)
+                showBanner("Swapped ${app.label} with Dock slot")
+            } else {
+                showBanner("Placed ${app.label} in Dock")
+            }
         }
     }
 
@@ -837,7 +969,19 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             )
         }
         when (action) {
-            "remove" -> drag.desktopItemId?.let { removeDesktopItem(it) }
+            "remove" -> {
+                if (drag.fromDockIndex != null && drag.app != null) {
+                    viewModelScope.launch {
+                        val nextDock = _uiState.value.dockApps
+                            .map { it.componentKey }
+                            .filterNot { it == drag.app.componentKey }
+                        prefsRepo.saveDockComponents(nextDock)
+                        showBanner("Removed ${drag.app.label} from Dock")
+                    }
+                } else {
+                    drag.desktopItemId?.let { removeDesktopItem(it) }
+                }
+            }
             "info" -> drag.app?.let { openAppInfo(it) }
             "uninstall" -> drag.app?.let {
                 if (!it.isSystemApp) uninstallApp(it)

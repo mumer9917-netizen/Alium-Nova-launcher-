@@ -1,6 +1,7 @@
 package com.example.data
 
 import android.app.ActivityManager
+import android.app.ActivityOptions
 import android.app.WallpaperManager
 import android.app.role.RoleManager
 import android.content.ComponentName
@@ -22,13 +23,16 @@ import android.hardware.camera2.CameraManager
 import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
+import android.os.Bundle
 import android.os.Environment
 import android.os.PowerManager
 import android.os.Process
 import android.os.StatFs
 import android.provider.Settings
 import android.util.LruCache
+import android.view.View
 import androidx.annotation.DrawableRes
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import com.example.model.AppQuickShortcutInfo
@@ -42,6 +46,7 @@ import kotlinx.coroutines.yield
 import org.xmlpull.v1.XmlPullParser
 import org.xmlpull.v1.XmlPullParserFactory
 import java.io.InputStreamReader
+import kotlin.math.roundToInt
 
 class AppRepository(private val context: Context) {
 
@@ -346,21 +351,61 @@ class AppRepository(private val context: Context) {
         packs.values.sortedBy { it.label.lowercase() }
     }
 
-    fun launchApp(packageName: String, activityName: String): Boolean {
+    fun launchApp(
+        packageName: String,
+        activityName: String,
+        hostView: View? = null,
+        sourceBounds: Rect? = null,
+    ): Boolean {
+        val launchCtx = hostView?.context ?: context
+        val optionsBundle: Bundle? = if (hostView != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            try {
+                if (sourceBounds != null && sourceBounds != Rect.Zero && sourceBounds.width > 0f && sourceBounds.height > 0f) {
+                    ActivityOptions.makeClipRevealAnimation(
+                        hostView,
+                        sourceBounds.left.roundToInt(),
+                        sourceBounds.top.roundToInt(),
+                        sourceBounds.width.roundToInt().coerceAtLeast(1),
+                        sourceBounds.height.roundToInt().coerceAtLeast(1),
+                    ).toBundle()
+                } else {
+                    ActivityOptions.makeScaleUpAnimation(
+                        hostView,
+                        (hostView.width / 2).coerceAtLeast(0),
+                        (hostView.height / 2).coerceAtLeast(0),
+                        1,
+                        1,
+                    ).toBundle()
+                }
+            } catch (_: Exception) {
+                null
+            }
+        } else {
+            null
+        }
+
         return try {
             val intent = Intent(Intent.ACTION_MAIN).apply {
                 addCategory(Intent.CATEGORY_LAUNCHER)
                 component = ComponentName(packageName, activityName)
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
             }
-            context.startActivity(intent)
+            if (optionsBundle != null) {
+                launchCtx.startActivity(intent, optionsBundle)
+            } else {
+                launchCtx.startActivity(intent)
+            }
             true
         } catch (_: Exception) {
             val fallback = pm.getLaunchIntentForPackage(packageName)?.apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
             }
             if (fallback != null) {
-                context.startActivity(fallback)
+                if (optionsBundle != null) {
+                    launchCtx.startActivity(fallback, optionsBundle)
+                } else {
+                    launchCtx.startActivity(fallback)
+                }
                 true
             } else {
                 false

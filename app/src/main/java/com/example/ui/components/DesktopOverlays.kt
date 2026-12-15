@@ -491,10 +491,10 @@ fun DesktopEditModeBar(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(24.dp))
+            .clip(RoundedCornerShape(22.dp))
             .background(tokens.glassSurface)
-            .border(1.dp, tokens.glassBorder, RoundedCornerShape(24.dp))
-            .padding(14.dp)
+            .border(1.dp, tokens.glassBorder, RoundedCornerShape(22.dp))
+            .padding(horizontal = 12.dp, vertical = 10.dp)
             .testTag("desktop_edit_bar"),
     ) {
         Row(
@@ -510,25 +510,25 @@ fun DesktopEditModeBar(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Spacer(modifier = Modifier.height(2.dp))
+                Spacer(modifier = Modifier.height(1.dp))
                 Text(
-                    text = "Drag icons to any slot, edge, dock or folder",
+                    text = "Drag Home or Dock icons to move, swap or folder",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            Spacer(modifier = Modifier.width(10.dp))
+            Spacer(modifier = Modifier.width(8.dp))
             Button(
                 onClick = onDone,
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                modifier = Modifier.heightIn(min = 40.dp),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                modifier = Modifier.heightIn(min = 38.dp),
             ) {
                 Text("Done", maxLines = 1)
             }
         }
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(8.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -575,7 +575,7 @@ fun DesktopEditModeBar(
                 Text("+ Page", maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(8.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -602,18 +602,18 @@ private fun EditActionButton(
         modifier = modifier
             .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 4.dp, vertical = 6.dp),
+            .padding(horizontal = 4.dp, vertical = 4.dp),
     ) {
         Box(
             modifier = Modifier
-                .size(44.dp)
+                .size(40.dp)
                 .clip(CircleShape)
                 .background(tokens.accentPrimary.copy(alpha = 0.16f)),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(icon, contentDescription = label, tint = tokens.accentPrimary, modifier = Modifier.size(22.dp))
+            Icon(icon, contentDescription = label, tint = tokens.accentPrimary, modifier = Modifier.size(20.dp))
         }
-        Spacer(modifier = Modifier.height(4.dp))
+        Spacer(modifier = Modifier.height(3.dp))
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,

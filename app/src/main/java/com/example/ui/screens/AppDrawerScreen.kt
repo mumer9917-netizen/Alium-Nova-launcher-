@@ -7,6 +7,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -65,6 +66,9 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -75,7 +79,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import com.example.model.DrawerLayoutMode
 import com.example.model.InstalledAppInfo
 import com.example.model.SmartCategory
@@ -93,7 +99,7 @@ fun AppDrawerScreen(
     loadIcon: suspend (String, String) -> ImageBitmap?,
     getCachedIcon: ((String, String) -> ImageBitmap?)? = null,
     onBack: () -> Unit,
-    onLaunchApp: (InstalledAppInfo) -> Unit,
+    onLaunchApp: (InstalledAppInfo, Rect?) -> Unit,
     onLongPressApp: (InstalledAppInfo) -> Unit,
     onStartDragFromDrawer: (InstalledAppInfo, Offset) -> Unit,
     onNavigate: (LauncherDestination) -> Unit,
@@ -129,11 +135,52 @@ fun AppDrawerScreen(
     val drawerBgColor = MaterialTheme.colorScheme.background.copy(
         alpha = settings.drawerTransparency.coerceIn(0.65f, 0.98f),
     )
+    val density = LocalDensity.current
+    val closeSwipeThresholdPx = with(density) { 54.dp.toPx() }
+    val drawerPullNestedScroll = remember(closeSwipeThresholdPx) {
+        object : NestedScrollConnection {
+            var accumulatedPullDown = 0f
+
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource,
+            ): Offset {
+                if (source == NestedScrollSource.UserInput) {
+                    if (available.y > 0f && consumed.y == 0f) {
+                        accumulatedPullDown += available.y
+                        if (accumulatedPullDown >= closeSwipeThresholdPx) {
+                            accumulatedPullDown = 0f
+                            onBack()
+                        }
+                    } else if (available.y < 0f) {
+                        accumulatedPullDown = 0f
+                    }
+                }
+                return Offset.Zero
+            }
+
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                if (available.y > 1400f && accumulatedPullDown > closeSwipeThresholdPx * 0.35f) {
+                    accumulatedPullDown = 0f
+                    onBack()
+                } else {
+                    accumulatedPullDown = 0f
+                }
+                return Velocity.Zero
+            }
+        }
+    }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(drawerBgColor)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+            ) {}
+            .nestedScroll(drawerPullNestedScroll)
             .statusBarsPadding()
             .navigationBarsPadding()
             .padding(horizontal = 16.dp)
@@ -142,6 +189,23 @@ fun AppDrawerScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .pointerInput(Unit) {
+                    var totalDy = 0f
+                    var dismissed = false
+                    detectVerticalDragGestures(
+                        onDragStart = {
+                            totalDy = 0f
+                            dismissed = false
+                        },
+                        onVerticalDrag = { _, dragAmount ->
+                            totalDy += dragAmount
+                            if (!dismissed && totalDy > closeSwipeThresholdPx) {
+                                dismissed = true
+                                onBack()
+                            }
+                        },
+                    )
+                }
                 .padding(top = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -331,7 +395,7 @@ private fun DrawerDraggableAppTile(
     state: LauncherUiState,
     loadIcon: suspend (String, String) -> ImageBitmap?,
     getCachedIcon: ((String, String) -> ImageBitmap?)?,
-    onLaunchApp: (InstalledAppInfo) -> Unit,
+    onLaunchApp: (InstalledAppInfo, Rect?) -> Unit,
     onLongPressApp: (InstalledAppInfo) -> Unit,
     onStartDragFromDrawer: (InstalledAppInfo, Offset) -> Unit,
     labelColor: Color,
@@ -368,7 +432,7 @@ private fun DrawerDraggableAppTile(
                                 releasedCleanly = true
                                 return@withTimeoutOrNull Unit
                             }
-                            if ((ch.position - startPos).getDistance() > viewConfig.touchSlop) {
+                            if (ch.isConsumed || (ch.position - startPos).getDistance() > viewConfig.touchSlop * 1.8f) {
                                 movedBeforeTimeout = true
                                 return@withTimeoutOrNull Unit
                             }
@@ -377,7 +441,7 @@ private fun DrawerDraggableAppTile(
 
                     if (releasedCleanly) {
                         if (!movedBeforeTimeout) {
-                            onLaunchApp(app)
+                            onLaunchApp(app, tileBounds)
                         }
                         return@awaitEachGesture
                     }
@@ -425,7 +489,7 @@ private fun DrawerDraggableAppTile(
             labelSizeSp = settings.labelSizeSp,
             loadIcon = loadIcon,
             getCachedIcon = getCachedIcon,
-            onClick = { onLaunchApp(app) },
+            onClick = { onLaunchApp(app, tileBounds) },
             onLongClick = { onLongPressApp(app) },
             labelColor = labelColor,
             clickableEnabled = false,
@@ -441,7 +505,7 @@ private fun VerticalAppGrid(
     state: LauncherUiState,
     loadIcon: suspend (String, String) -> ImageBitmap?,
     getCachedIcon: ((String, String) -> ImageBitmap?)?,
-    onLaunchApp: (InstalledAppInfo) -> Unit,
+    onLaunchApp: (InstalledAppInfo, Rect?) -> Unit,
     onLongPressApp: (InstalledAppInfo) -> Unit,
     onStartDragFromDrawer: (InstalledAppInfo, Offset) -> Unit,
     modifier: Modifier = Modifier,
@@ -486,7 +550,7 @@ private fun VerticalAppGridWithFastScroller(
     state: LauncherUiState,
     loadIcon: suspend (String, String) -> ImageBitmap?,
     getCachedIcon: ((String, String) -> ImageBitmap?)?,
-    onLaunchApp: (InstalledAppInfo) -> Unit,
+    onLaunchApp: (InstalledAppInfo, Rect?) -> Unit,
     onLongPressApp: (InstalledAppInfo) -> Unit,
     onStartDragFromDrawer: (InstalledAppInfo, Offset) -> Unit,
     modifier: Modifier = Modifier,
@@ -558,7 +622,7 @@ private fun Paged3DAppDrawer(
     state: LauncherUiState,
     loadIcon: suspend (String, String) -> ImageBitmap?,
     getCachedIcon: ((String, String) -> ImageBitmap?)?,
-    onLaunchApp: (InstalledAppInfo) -> Unit,
+    onLaunchApp: (InstalledAppInfo, Rect?) -> Unit,
     onLongPressApp: (InstalledAppInfo) -> Unit,
     onStartDragFromDrawer: (InstalledAppInfo, Offset) -> Unit,
     modifier: Modifier = Modifier,
@@ -628,7 +692,7 @@ private fun SmartFoldersDrawerContent(
     state: LauncherUiState,
     loadIcon: suspend (String, String) -> ImageBitmap?,
     getCachedIcon: ((String, String) -> ImageBitmap?)?,
-    onLaunchApp: (InstalledAppInfo) -> Unit,
+    onLaunchApp: (InstalledAppInfo, Rect?) -> Unit,
     onLongPressApp: (InstalledAppInfo) -> Unit,
     onStartDragFromDrawer: (InstalledAppInfo, Offset) -> Unit,
     modifier: Modifier = Modifier,
