@@ -44,7 +44,7 @@ import java.io.InputStreamReader
 class AppRepository(private val context: Context) {
 
     private val pm: PackageManager = context.packageManager
-    private val iconCache = LruCache<String, ImageBitmap>(220)
+    private val iconCache = LruCache<String, ImageBitmap>(500)
     @Volatile private var activeIconPackPackage: String? = null
     @Volatile private var iconPackMap: Map<String, String> = emptyMap()
     @Volatile private var iconPackResources: Resources? = null
@@ -120,6 +120,28 @@ class AppRepository(private val context: Context) {
         }
     }
 
+    fun getCachedAppIcon(
+        packageName: String,
+        activityName: String,
+        monochrome: Boolean = false,
+    ): ImageBitmap? {
+        val componentKey = "$packageName/$activityName"
+        if (monochrome && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            iconCache.get("mono:$componentKey")?.let { return it }
+        }
+        val customUri = perAppCustomIcons[componentKey]
+        val cacheKey = "${activeIconPackPackage.orEmpty()}:${customUri.orEmpty()}:$componentKey"
+        return iconCache.get(cacheKey)
+    }
+
+    suspend fun preloadIcons(apps: List<InstalledAppInfo>) = withContext(Dispatchers.IO) {
+        apps.forEach { app ->
+            if (getCachedAppIcon(app.packageName, app.activityName) == null) {
+                getAppIcon(app.packageName, app.activityName)
+            }
+        }
+    }
+
     suspend fun getAppIcon(packageName: String, activityName: String): ImageBitmap? =
         withContext(Dispatchers.IO) {
             val componentKey = "$packageName/$activityName"
@@ -128,7 +150,7 @@ class AppRepository(private val context: Context) {
             iconCache.get(cacheKey)?.let { return@withContext it }
 
             if (!customUri.isNullOrBlank()) {
-                val customBmp = decodeUriBitmap(customUri, 192)?.asImageBitmap()
+                val customBmp = decodeUriBitmap(customUri, 160)?.asImageBitmap()
                 if (customBmp != null) {
                     iconCache.put(cacheKey, customBmp)
                     return@withContext customBmp
@@ -146,7 +168,7 @@ class AppRepository(private val context: Context) {
                 }
             }
 
-            val bitmap = drawable?.let { drawableToBitmap(it, 192) }?.asImageBitmap()
+            val bitmap = drawable?.let { drawableToBitmap(it, 160) }?.asImageBitmap()
             if (bitmap != null) {
                 iconCache.put(cacheKey, bitmap)
             }
@@ -164,7 +186,7 @@ class AppRepository(private val context: Context) {
                 null
             }
             val monoDrawable = (drawable as? AdaptiveIconDrawable)?.monochrome ?: return@withContext null
-            val bitmap = drawableToBitmap(monoDrawable, 192).asImageBitmap()
+            val bitmap = drawableToBitmap(monoDrawable, 160).asImageBitmap()
             iconCache.put(cacheKey, bitmap)
             bitmap
         }

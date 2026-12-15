@@ -45,17 +45,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.Newspaper
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Palette
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RemoveCircleOutline
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shield
@@ -74,6 +71,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -85,10 +83,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalViewConfiguration
@@ -101,6 +101,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.zIndex
+import kotlin.math.abs
 import coil.compose.AsyncImage
 import com.example.model.BUILT_IN_WALLPAPERS
 import com.example.model.BuiltInWidgetType
@@ -210,6 +211,7 @@ fun HomeWorkspaceScreen(
     widgetHost: LauncherWidgetHost,
     dropTargets: LauncherDropTargets,
     loadIcon: suspend (String, String) -> ImageBitmap?,
+    getCachedIcon: ((String, String) -> ImageBitmap?)? = null,
     onSetActivePage: (Int) -> Unit,
     onLaunchApp: (InstalledAppInfo) -> Unit,
     onLongPressApp: (InstalledAppInfo, String?) -> Unit,
@@ -227,11 +229,10 @@ fun HomeWorkspaceScreen(
     onDockSwipeUp: (InstalledAppInfo) -> Unit,
     onExecuteGesture: (GestureAction) -> Unit,
     onOpenClock: () -> Unit,
-    onRefreshWeatherAndNews: () -> Unit,
+    onRefreshWeather: () -> Unit,
     onRefreshTelemetry: () -> Unit,
     onToggleFlashlight: () -> Unit,
     onOpenSystemSettings: (String) -> Unit,
-    onOpenUrl: (String) -> Unit,
     onRequestSetDefaultLauncher: () -> Unit,
     onDismissOnboarding: () -> Unit,
     onUpdateHubNote: (String) -> Unit,
@@ -303,10 +304,73 @@ fun HomeWorkspaceScreen(
     }
 
     var dragDeltaY by remember { mutableFloatStateOf(0f) }
+    var verticalGestureHandled by remember { mutableStateOf(false) }
+    var workspaceHeightPx by remember { mutableFloatStateOf(0f) }
+    val currentIsEditMode by rememberUpdatedState(state.isEditMode)
+    val currentIsDragging by rememberUpdatedState(state.dragState != null)
+    val currentIsMinusOne by rememberUpdatedState(hasMinusOne && pagerState.currentPage == 0)
+    val currentSwipeUpAction by rememberUpdatedState(settings.swipeUpAction)
+    val currentSwipeDownAction by rememberUpdatedState(settings.swipeDownAction)
+    val currentDockApps by rememberUpdatedState(state.dockApps)
+    val currentDockShortcuts by rememberUpdatedState(settings.dockSwipeUpShortcuts)
+    val bottomZoneSwipeThresholdPx = with(density) { 38.dp.toPx() }
+    val regularSwipeThresholdPx = with(density) { 52.dp.toPx() }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .onSizeChanged { workspaceHeightPx = it.height.toFloat() }
+            // Bottom-quarter & global swipe-up/down responder for instant drawer launch
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(
+                        requireUnconsumed = false,
+                        pass = PointerEventPass.Initial,
+                    )
+                    if (currentIsEditMode || currentIsDragging || currentIsMinusOne) {
+                        return@awaitEachGesture
+                    }
+                    val startPos = down.position
+                    val inBottomQuarter = workspaceHeightPx > 0f &&
+                        startPos.y >= workspaceHeightPx * 0.62f
+
+                    // Respect dock icons that explicitly have a custom per-icon swipe-up shortcut
+                    val onCustomDockShortcutSlot = if (inBottomQuarter &&
+                        dropTargets.dockAreaBounds != Rect.Zero &&
+                        dropTargets.dockAreaBounds.contains(startPos)
+                    ) {
+                        val hitDockIdx = dropTargets.dockSlotBounds.entries
+                            .firstOrNull { (_, rect) -> rect != Rect.Zero && rect.contains(startPos) }
+                            ?.key
+                        val dockApp = if (hitDockIdx != null) currentDockApps.getOrNull(hitDockIdx) else null
+                        dockApp != null && dockApp.componentKey in currentDockShortcuts
+                    } else {
+                        false
+                    }
+                    if (!inBottomQuarter || onCustomDockShortcutSlot) {
+                        return@awaitEachGesture
+                    }
+
+                    var triggered = false
+                    while (true) {
+                        val ev = awaitPointerEvent(PointerEventPass.Initial)
+                        val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!ch.pressed) break
+                        val dx = ch.position.x - startPos.x
+                        val dy = ch.position.y - startPos.y
+                        if (!triggered && dy < -bottomZoneSwipeThresholdPx && abs(dy) > abs(dx) * 1.2f) {
+                            triggered = true
+                            ch.consume()
+                            onExecuteGesture(currentSwipeUpAction)
+                            break
+                        }
+                        if (abs(dx) > bottomZoneSwipeThresholdPx && abs(dx) > abs(dy) * 1.5f) {
+                            // Horizontal pager swipe — yield immediately
+                            break
+                        }
+                    }
+                }
+            }
             .pointerInput(
                 settings.swipeUpAction,
                 settings.swipeDownAction,
@@ -328,19 +392,37 @@ fun HomeWorkspaceScreen(
                     },
                 )
             }
-            .pointerInput(settings.swipeUpAction, settings.swipeDownAction, state.isEditMode, state.dragState != null) {
+            .pointerInput(Unit) {
                 detectVerticalDragGestures(
-                    onDragStart = { dragDeltaY = 0f },
-                    onVerticalDrag = { _, dragAmount -> dragDeltaY += dragAmount },
-                    onDragEnd = {
-                        if (!state.isEditMode && state.dragState == null) {
-                            if (dragDeltaY < -85f) {
-                                onExecuteGesture(settings.swipeUpAction)
-                            } else if (dragDeltaY > 95f) {
-                                onExecuteGesture(settings.swipeDownAction)
+                    onDragStart = {
+                        dragDeltaY = 0f
+                        verticalGestureHandled = false
+                    },
+                    onVerticalDrag = { change, dragAmount ->
+                        dragDeltaY += dragAmount
+                        if (!verticalGestureHandled &&
+                            !currentIsEditMode &&
+                            !currentIsDragging &&
+                            !currentIsMinusOne
+                        ) {
+                            if (dragDeltaY < -regularSwipeThresholdPx) {
+                                verticalGestureHandled = true
+                                change.consume()
+                                onExecuteGesture(currentSwipeUpAction)
+                            } else if (dragDeltaY > regularSwipeThresholdPx * 1.35f) {
+                                verticalGestureHandled = true
+                                change.consume()
+                                onExecuteGesture(currentSwipeDownAction)
                             }
                         }
+                    },
+                    onDragEnd = {
                         dragDeltaY = 0f
+                        verticalGestureHandled = false
+                    },
+                    onDragCancel = {
+                        dragDeltaY = 0f
+                        verticalGestureHandled = false
                     },
                 )
             }
@@ -439,15 +521,15 @@ fun HomeWorkspaceScreen(
                     MinusOneUtilityPage(
                         state = state,
                         loadIcon = loadIcon,
+                        getCachedIcon = getCachedIcon,
                         onLaunchApp = onLaunchApp,
                         onNavigate = onNavigate,
                         onOpenControlCenter = onOpenControlCenter,
-                        onRefreshWeatherAndNews = onRefreshWeatherAndNews,
+                        onRefreshWeather = onRefreshWeather,
                         onRefreshTelemetry = onRefreshTelemetry,
                         onToggleFlashlight = onToggleFlashlight,
                         onOpenSystemSettings = onOpenSystemSettings,
                         onOpenClock = onOpenClock,
-                        onOpenUrl = onOpenUrl,
                         onUpdateHubNote = onUpdateHubNote,
                         modifier = pageModifier,
                     )
@@ -468,13 +550,14 @@ fun HomeWorkspaceScreen(
                         widgetHost = widgetHost,
                         dropTargets = dropTargets,
                         loadIcon = loadIcon,
+                        getCachedIcon = getCachedIcon,
                         onLaunchApp = onLaunchApp,
                         onLongPressApp = onLongPressApp,
                         onOpenFolder = onOpenFolder,
                         onRemoveItem = onRemoveDesktopItem,
                         onNavigate = onNavigate,
                         onOpenClock = onOpenClock,
-                        onRefreshWeather = onRefreshWeatherAndNews,
+                        onRefreshWeather = onRefreshWeather,
                         onRefreshTelemetry = onRefreshTelemetry,
                         onToggleFlashlight = onToggleFlashlight,
                         onOpenSystemSettings = onOpenSystemSettings,
@@ -556,6 +639,7 @@ fun HomeWorkspaceScreen(
                     dockStyle = settings.dockStyle,
                     dockSlotCount = settings.dockSlotCount,
                     dockPagesCount = settings.dockPagesCount,
+                    dockSwipeUpShortcuts = settings.dockSwipeUpShortcuts,
                     showLabels = settings.showDockLabels,
                     shapeStyle = settings.iconShape,
                     frameStyle = settings.iconFrame,
@@ -568,35 +652,15 @@ fun HomeWorkspaceScreen(
                     dropTargets = dropTargets,
                     isDragging = state.dragState != null,
                     loadIcon = loadIcon,
+                    getCachedIcon = getCachedIcon,
                     onLaunchApp = onLaunchApp,
                     onLongPressApp = { app -> onLongPressApp(app, null) },
                     onDockSwipeUp = onDockSwipeUp,
-                    onOpenDrawer = { onNavigate(LauncherDestination.APP_DRAWER) },
                     onEditDock = onEditDock,
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
                 )
             } else if (!state.isEditMode) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 10.dp),
-                    horizontalArrangement = Arrangement.Center,
-                ) {
-                    IconButton(
-                        onClick = { onNavigate(LauncherDestination.APP_DRAWER) },
-                        modifier = Modifier
-                            .size(48.dp)
-                            .clip(CircleShape)
-                            .background(tokens.glassSurface)
-                            .testTag("open_drawer_button"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Apps,
-                            contentDescription = "Open App Drawer",
-                            tint = tokens.accentPrimary,
-                        )
-                    }
-                }
+                Spacer(modifier = Modifier.height(10.dp))
             }
         }
     }
@@ -608,7 +672,10 @@ private fun DragTopActionBar(
     dropTargets: LauncherDropTargets,
 ) {
     val tokens = LocalAliumTokens.current
-    val pointer = dragState?.pointerInRoot ?: Offset.Zero
+    val liftPx = with(LocalDensity.current) { 28.dp.toPx() }
+    val pointer = dragState?.pointerInRoot?.let { p ->
+        p.copy(y = (p.y - liftPx).coerceAtLeast(0f))
+    } ?: Offset.Zero
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -702,6 +769,7 @@ private fun DesktopPageContent(
     widgetHost: LauncherWidgetHost,
     dropTargets: LauncherDropTargets,
     loadIcon: suspend (String, String) -> ImageBitmap?,
+    getCachedIcon: ((String, String) -> ImageBitmap?)?,
     onLaunchApp: (InstalledAppInfo) -> Unit,
     onLongPressApp: (InstalledAppInfo, String?) -> Unit,
     onOpenFolder: (String) -> Unit,
@@ -747,7 +815,10 @@ private fun DesktopPageContent(
     val highestSlot = maxOf(minSlots - 1, slottedMap.keys.maxOrNull() ?: 0)
     val rowCount = (highestSlot / cols) + 1
 
-    val dragPointer = state.dragState?.pointerInRoot
+    val liftPx = with(LocalDensity.current) { 28.dp.toPx() }
+    val dragPointer = state.dragState?.pointerInRoot?.let { p ->
+        p.copy(y = (p.y - liftPx).coerceAtLeast(0f))
+    }
 
     LazyColumn(
         modifier = modifier.padding(horizontal = 16.dp),
@@ -921,11 +992,16 @@ private fun DesktopPageContent(
                                     } else {
                                         null
                                     }
-                                    Modifier.pointerInput(entry.id, state.isEditMode, shortcutApp?.componentKey) {
+                                    val currentEditMode by rememberUpdatedState(state.isEditMode)
+                                    val currentEntry by rememberUpdatedState(entry)
+                                    val currentShortcutApp by rememberUpdatedState(shortcutApp)
+                                    // Do NOT include state.isEditMode in pointerInput keys so toggling edit mode on drag start never cancels the gesture!
+                                    Modifier.pointerInput(entry.id, shortcutApp?.componentKey) {
                                         awaitEachGesture {
                                             val down = awaitFirstDown(requireUnconsumed = false)
                                             val startPos = down.position
-                                            val timeout = if (state.isEditMode) 140L else viewConfig.longPressTimeoutMillis
+                                            val editModeAtDown = currentEditMode
+                                            val timeout = if (editModeAtDown) 140L else viewConfig.longPressTimeoutMillis
                                             var releasedCleanly = false
                                             var movedBeforeTimeout = false
                                             var quickEditDrag = false
@@ -941,10 +1017,10 @@ private fun DesktopPageContent(
                                                         return@withTimeoutOrNull Unit
                                                     }
                                                     val dist = (ch.position - startPos).getDistance()
-                                                    if (state.isEditMode && dist > 16f) {
+                                                    if (editModeAtDown && dist > 16f) {
                                                         quickEditDrag = true
                                                         return@withTimeoutOrNull Unit
-                                                    } else if (!state.isEditMode && dist > viewConfig.touchSlop) {
+                                                    } else if (!editModeAtDown && dist > viewConfig.touchSlop) {
                                                         movedBeforeTimeout = true
                                                         return@withTimeoutOrNull Unit
                                                     }
@@ -953,9 +1029,10 @@ private fun DesktopPageContent(
 
                                             if (releasedCleanly) {
                                                 if (!upConsumedByChild && !movedBeforeTimeout) {
-                                                    when (entry) {
-                                                        is DesktopItem.AppShortcut -> shortcutApp?.let(onLaunchApp)
-                                                        is DesktopItem.AppFolder -> onOpenFolder(entry.id)
+                                                    val targetEntry = currentEntry
+                                                    when (targetEntry) {
+                                                        is DesktopItem.AppShortcut -> currentShortcutApp?.let(onLaunchApp)
+                                                        is DesktopItem.AppFolder -> onOpenFolder(targetEntry.id)
                                                         else -> Unit
                                                     }
                                                 }
@@ -970,28 +1047,30 @@ private fun DesktopPageContent(
                                             if (timerResult == null || quickEditDrag) {
                                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                                 var dragStarted = false
+                                                val targetEntry = currentEntry
+                                                val targetApp = currentShortcutApp
                                                 if (quickEditDrag) {
                                                     dragStarted = true
-                                                    onStartDragDesktopItem(entry, shortcutApp, cellBounds.topLeft + startPos)
+                                                    onStartDragDesktopItem(targetEntry, targetApp, cellBounds.topLeft + startPos)
                                                 }
                                                 while (true) {
                                                     val ev = awaitPointerEvent()
                                                     val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
                                                     if (!ch.pressed) {
                                                         if (!dragStarted) {
-                                                            if (shortcutApp != null) {
-                                                                onLongPressApp(shortcutApp, entry.id)
-                                                            } else if (entry is DesktopItem.AppFolder) {
-                                                                onOpenFolder(entry.id)
+                                                            if (targetApp != null) {
+                                                                onLongPressApp(targetApp, targetEntry.id)
+                                                            } else if (targetEntry is DesktopItem.AppFolder) {
+                                                                onOpenFolder(targetEntry.id)
                                                             }
                                                         }
                                                         break
                                                     }
                                                     val dist = (ch.position - startPos).getDistance()
-                                                    if (!dragStarted && dist > 12f) {
+                                                    if (!dragStarted && dist > 18f) {
                                                         dragStarted = true
                                                         val rootPos = cellBounds.topLeft + ch.position
-                                                        onStartDragDesktopItem(entry, shortcutApp, rootPos)
+                                                        onStartDragDesktopItem(targetEntry, targetApp, rootPos)
                                                     }
                                                     if (dragStarted) {
                                                         ch.consume()
@@ -1028,6 +1107,7 @@ private fun DesktopPageContent(
                                             labelSizeSp = settings.labelSizeSp,
                                             labelColor = resolvedLabelColor,
                                             loadIcon = loadIcon,
+                                            getCachedIcon = getCachedIcon,
                                             customLabel = entry.customLabel,
                                             onClick = { onLaunchApp(app) },
                                             onLongClick = { onLongPressApp(app, entry.id) },
@@ -1067,6 +1147,7 @@ private fun DesktopPageContent(
                                         labelColor = resolvedLabelColor,
                                         isEditMode = state.isEditMode,
                                         loadIcon = loadIcon,
+                                        getCachedIcon = getCachedIcon,
                                         onClick = { onOpenFolder(entry.id) },
                                         onRemove = { onRemoveItem(entry.id) },
                                         clickableEnabled = false,
@@ -1107,7 +1188,7 @@ private fun FirstRunSetupCard(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = "Welcome to Alium Nova 2.0.1",
+                text = "Welcome to Alium Nova 2.0.2",
                 style = MaterialTheme.typography.titleMedium,
                 color = tokens.accentPrimary,
                 modifier = Modifier.weight(1f),
@@ -1190,6 +1271,7 @@ fun DesktopFolderTile(
     labelColor: Color,
     isEditMode: Boolean,
     loadIcon: suspend (String, String) -> ImageBitmap?,
+    getCachedIcon: ((String, String) -> ImageBitmap?)? = null,
     onClick: () -> Unit,
     onRemove: () -> Unit,
     clickableEnabled: Boolean = true,
@@ -1228,10 +1310,12 @@ fun DesktopFolderTile(
                                 Box(modifier = Modifier.weight(1f)) {
                                     if (miniApp != null) {
                                         var bmp by remember(miniApp.componentKey) {
-                                            mutableStateOf<ImageBitmap?>(null)
+                                            mutableStateOf(getCachedIcon?.invoke(miniApp.packageName, miniApp.activityName))
                                         }
                                         LaunchedEffect(miniApp.componentKey) {
-                                            bmp = loadIcon(miniApp.packageName, miniApp.activityName)
+                                            if (bmp == null) {
+                                                bmp = loadIcon(miniApp.packageName, miniApp.activityName)
+                                            }
                                         }
                                         FramedAppIconBitmap(
                                             bitmap = bmp,
@@ -1298,6 +1382,7 @@ private fun LauncherDockBar(
     dockStyle: DockStyle,
     dockSlotCount: Int,
     dockPagesCount: Int,
+    dockSwipeUpShortcuts: Map<String, String>,
     showLabels: Boolean,
     shapeStyle: IconShapeStyle,
     frameStyle: IconFrameStyle,
@@ -1310,10 +1395,10 @@ private fun LauncherDockBar(
     dropTargets: LauncherDropTargets,
     isDragging: Boolean,
     loadIcon: suspend (String, String) -> ImageBitmap?,
+    getCachedIcon: ((String, String) -> ImageBitmap?)?,
     onLaunchApp: (InstalledAppInfo) -> Unit,
     onLongPressApp: (InstalledAppInfo) -> Unit,
     onDockSwipeUp: (InstalledAppInfo) -> Unit,
-    onOpenDrawer: () -> Unit,
     onEditDock: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -1364,114 +1449,81 @@ private fun LauncherDockBar(
             .padding(horizontal = 10.dp, vertical = 8.dp)
             .testTag("launcher_dock"),
     ) {
-        Row(
+        HorizontalPager(
+            state = dockPagerState,
+            userScrollEnabled = dockPages.size > 1 && !isDragging,
             modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            HorizontalPager(
-                state = dockPagerState,
-                userScrollEnabled = dockPages.size > 1 && !isDragging,
-                modifier = Modifier.weight(dockSlotCount.toFloat()),
-            ) { dPage ->
-                val pageApps = dockPages[dPage]
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    for (slot in 0 until dockSlotCount) {
-                        val app = pageApps.getOrNull(slot)
-                        val globalSlotIdx = dPage * dockSlotCount + slot
-                        var slotSwipeY by remember(globalSlotIdx) { mutableFloatStateOf(0f) }
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .onGloballyPositioned { coords ->
-                                    dropTargets.dockSlotBounds[globalSlotIdx] = coords.boundsInRoot()
-                                },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            if (app != null) {
-                                AppIconTile(
-                                    app = app,
-                                    iconSize = 48.dp,
-                                    shapeStyle = shapeStyle,
-                                    frameStyle = frameStyle,
-                                    showLabel = showLabels,
-                                    showNotificationDot = showNotificationDots,
-                                    badgeStyle = badgeStyle,
-                                    unreadCount = unreadCounts[app.packageName] ?: 0,
-                                    isLocked = app.packageName in lockedPackages,
-                                    labelSizeSp = labelSizeSp,
-                                    labelColor = labelColor,
-                                    loadIcon = loadIcon,
-                                    onClick = { onLaunchApp(app) },
-                                    onLongClick = { onLongPressApp(app) },
-                                    modifier = Modifier.pointerInput(app.componentKey) {
+        ) { dPage ->
+            val pageApps = dockPages[dPage]
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                for (slot in 0 until dockSlotCount) {
+                    val app = pageApps.getOrNull(slot)
+                    val globalSlotIdx = dPage * dockSlotCount + slot
+                    val hasCustomSwipeShortcut = app != null && app.componentKey in dockSwipeUpShortcuts
+                    var slotSwipeY by remember(globalSlotIdx, app?.componentKey) { mutableFloatStateOf(0f) }
+                    var slotSwipeTriggered by remember(globalSlotIdx, app?.componentKey) { mutableStateOf(false) }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .onGloballyPositioned { coords ->
+                                dropTargets.dockSlotBounds[globalSlotIdx] = coords.boundsInRoot()
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (app != null) {
+                            AppIconTile(
+                                app = app,
+                                iconSize = 48.dp,
+                                shapeStyle = shapeStyle,
+                                frameStyle = frameStyle,
+                                showLabel = showLabels,
+                                showNotificationDot = showNotificationDots,
+                                badgeStyle = badgeStyle,
+                                unreadCount = unreadCounts[app.packageName] ?: 0,
+                                isLocked = app.packageName in lockedPackages,
+                                labelSizeSp = labelSizeSp,
+                                labelColor = labelColor,
+                                loadIcon = loadIcon,
+                                getCachedIcon = getCachedIcon,
+                                onClick = { onLaunchApp(app) },
+                                onLongClick = { onLongPressApp(app) },
+                                modifier = if (hasCustomSwipeShortcut) {
+                                    Modifier.pointerInput(app.componentKey) {
                                         detectVerticalDragGestures(
-                                            onDragStart = { slotSwipeY = 0f },
-                                            onVerticalDrag = { _, dy -> slotSwipeY += dy },
-                                            onDragEnd = {
-                                                if (slotSwipeY < -55f) {
+                                            onDragStart = {
+                                                slotSwipeY = 0f
+                                                slotSwipeTriggered = false
+                                            },
+                                            onVerticalDrag = { change, dy ->
+                                                slotSwipeY += dy
+                                                if (!slotSwipeTriggered && slotSwipeY < -48f) {
+                                                    slotSwipeTriggered = true
+                                                    change.consume()
                                                     onDockSwipeUp(app)
                                                 }
+                                            },
+                                            onDragEnd = {
                                                 slotSwipeY = 0f
+                                                slotSwipeTriggered = false
+                                            },
+                                            onDragCancel = {
+                                                slotSwipeY = 0f
+                                                slotSwipeTriggered = false
                                             },
                                         )
-                                    },
-                                )
-                            } else {
-                                Spacer(modifier = Modifier.size(48.dp))
-                            }
+                                    }
+                                } else {
+                                    Modifier
+                                },
+                            )
+                        } else {
+                            Spacer(modifier = Modifier.size(48.dp))
                         }
                     }
-                }
-            }
-
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(16.dp))
-                    .clickable(onClick = onOpenDrawer)
-                    .padding(vertical = 4.dp)
-                    .testTag("dock_drawer_button"),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(iconShapeFor(shapeStyle))
-                        .background(tokens.accentPrimary.copy(alpha = 0.22f))
-                        .border(1.dp, tokens.accentPrimary.copy(alpha = 0.55f), iconShapeFor(shapeStyle)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Apps,
-                        contentDescription = "All Apps Drawer",
-                        tint = tokens.accentPrimary,
-                        modifier = Modifier.size(26.dp),
-                    )
-                }
-                if (showLabels) {
-                    val clampedSp = labelSizeSp.coerceIn(10, 16)
-                    Spacer(modifier = Modifier.height(5.dp))
-                    Text(
-                        text = "Apps",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = clampedSp.sp,
-                            lineHeight = (clampedSp + 4).sp,
-                            fontWeight = FontWeight.Medium,
-                            shadow = Shadow(
-                                color = tokens.iconLabelShadow,
-                                offset = Offset(0f, 1.5f),
-                                blurRadius = 4f,
-                            ),
-                        ),
-                        color = labelColor,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = TextAlign.Center,
-                    )
                 }
             }
         }
@@ -1503,15 +1555,15 @@ private fun LauncherDockBar(
 private fun MinusOneUtilityPage(
     state: LauncherUiState,
     loadIcon: suspend (String, String) -> ImageBitmap?,
+    getCachedIcon: ((String, String) -> ImageBitmap?)?,
     onLaunchApp: (InstalledAppInfo) -> Unit,
     onNavigate: (LauncherDestination) -> Unit,
     onOpenControlCenter: () -> Unit,
-    onRefreshWeatherAndNews: () -> Unit,
+    onRefreshWeather: () -> Unit,
     onRefreshTelemetry: () -> Unit,
     onToggleFlashlight: () -> Unit,
     onOpenSystemSettings: (String) -> Unit,
     onOpenClock: () -> Unit,
-    onOpenUrl: (String) -> Unit,
     onUpdateHubNote: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -1544,7 +1596,7 @@ private fun MinusOneUtilityPage(
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = "Weather, headlines, storage & quick controls",
+                    text = "Weather, storage & quick controls",
                     style = MaterialTheme.typography.bodyMedium,
                     color = Color.White.copy(alpha = 0.80f),
                     maxLines = 2,
@@ -1581,7 +1633,7 @@ private fun MinusOneUtilityPage(
             weather = state.weather,
             useFahrenheit = state.settings.useFahrenheit,
             onClockClick = onOpenClock,
-            onRefreshWeather = onRefreshWeatherAndNews,
+            onRefreshWeather = onRefreshWeather,
         )
 
         // Live Notification Digest Card
@@ -1772,70 +1824,13 @@ private fun MinusOneUtilityPage(
                             unreadCount = state.unreadBadgeCounts[app.packageName] ?: 0,
                             isLocked = app.packageName in state.settings.lockedPackages,
                             loadIcon = loadIcon,
+                            getCachedIcon = getCachedIcon,
                             onClick = { onLaunchApp(app) },
                             onLongClick = {},
                             modifier = Modifier.weight(1f),
                             labelColor = MaterialTheme.colorScheme.onSurface,
                         )
                     }
-                }
-            }
-        }
-
-        // Live News Headlines Feed
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(22.dp))
-                .background(tokens.glassSurface)
-                .border(1.dp, tokens.glassBorder, RoundedCornerShape(22.dp))
-                .padding(16.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.Newspaper, contentDescription = null, tint = tokens.accentPrimary)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "Top Headlines",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                }
-                IconButton(onClick = onRefreshWeatherAndNews, modifier = Modifier.size(30.dp)) {
-                    Icon(
-                        Icons.Rounded.Refresh,
-                        contentDescription = "Refresh news",
-                        tint = tokens.accentPrimary,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
-            }
-            Spacer(modifier = Modifier.height(8.dp))
-            state.newsHeadlines.take(5).forEach { item ->
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable { onOpenUrl(item.url) }
-                        .padding(vertical = 8.dp, horizontal = 4.dp),
-                ) {
-                    Text(
-                        text = item.title,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = "${item.source} • ${item.publishedAt}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = tokens.accentPrimary,
-                    )
                 }
             }
         }

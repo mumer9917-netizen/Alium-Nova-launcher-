@@ -1,7 +1,6 @@
 package com.example
 
 import com.example.data.ContactsAndStorageHelper
-import com.example.data.NewsRepository
 import com.example.data.WeatherRepository
 import com.example.model.BUILT_IN_WALLPAPERS
 import com.example.model.DiyThemeConfig
@@ -148,7 +147,6 @@ class ExampleUnitTest {
         assertTrue("GAMES" in names)
         assertTrue("TOOLS" in names)
         assertNotNull(WeatherRepository())
-        assertNotNull(NewsRepository())
     }
 
     @Test

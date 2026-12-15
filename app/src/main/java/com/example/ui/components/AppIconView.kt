@@ -122,6 +122,7 @@ fun AppIconTile(
     isNewInstall: Boolean = false,
     isLocked: Boolean = false,
     clickableEnabled: Boolean = true,
+    getCachedIcon: ((String, String) -> ImageBitmap?)? = null,
 ) {
     val haptic = LocalHapticFeedback.current
     val tokens = LocalAliumTokens.current
@@ -136,9 +137,13 @@ fun AppIconTile(
         label = "icon_press_scale",
     )
 
-    var bitmap by remember(app.componentKey, frameStyle) { mutableStateOf<ImageBitmap?>(null) }
+    var bitmap by remember(app.componentKey, frameStyle) {
+        mutableStateOf(getCachedIcon?.invoke(app.packageName, app.activityName))
+    }
     LaunchedEffect(app.componentKey, frameStyle) {
-        bitmap = loadIcon(app.packageName, app.activityName)
+        if (bitmap == null) {
+            bitmap = loadIcon(app.packageName, app.activityName)
+        }
     }
 
     val shape = remember(shapeStyle) { iconShapeFor(shapeStyle) }

@@ -532,13 +532,6 @@ data class DeviceTelemetry(
     val totalRamGb: Float = 8.0f,
 )
 
-data class NewsHeadline(
-    val title: String,
-    val source: String,
-    val url: String,
-    val publishedAt: String,
-)
-
 data class ContactEntry(
     val id: String,
     val name: String,

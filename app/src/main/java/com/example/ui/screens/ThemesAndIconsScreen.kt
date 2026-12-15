@@ -93,6 +93,7 @@ import com.example.viewmodel.LauncherUiState
 fun ThemesAndIconsScreen(
     state: LauncherUiState,
     loadIcon: suspend (String, String) -> ImageBitmap?,
+    getCachedIcon: ((String, String) -> ImageBitmap?)? = null,
     onBack: () -> Unit,
     onApplyTheme: (LauncherThemePreset) -> Unit,
     onSaveDiyTheme: (DiyThemeConfig) -> Unit,
@@ -338,6 +339,7 @@ fun ThemesAndIconsScreen(
                                         unreadCount = previewUnread,
                                         labelSizeSp = settings.labelSizeSp,
                                         loadIcon = loadIcon,
+                                        getCachedIcon = getCachedIcon,
                                         onClick = {},
                                         onLongClick = {},
                                         labelColor = settings.labelColorMode.color ?: tokens.accentPrimary,

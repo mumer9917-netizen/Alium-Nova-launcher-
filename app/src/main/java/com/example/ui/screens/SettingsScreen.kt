@@ -489,7 +489,7 @@ fun SettingsScreen(
             }
 
             item {
-                SettingsGroupCard(icon = Icons.Rounded.WbSunny, title = "Weather, News & Alium Hub") {
+                SettingsGroupCard(icon = Icons.Rounded.WbSunny, title = "Weather & Alium Hub") {
                     SettingsToggleRow(
                         title = "Enable Left Utility Hub (-1 Screen)",
                         checked = settings.minusOneEnabled,

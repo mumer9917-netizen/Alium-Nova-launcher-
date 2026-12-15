@@ -65,6 +65,7 @@ import com.example.viewmodel.LauncherUiState
 fun GlobalSearchOverlay(
     state: LauncherUiState,
     loadIcon: suspend (String, String) -> ImageBitmap?,
+    getCachedIcon: ((String, String) -> ImageBitmap?)? = null,
     onBack: () -> Unit,
     onSearchContacts: (String) -> Unit,
     onRefreshCapabilities: () -> Unit,
@@ -198,6 +199,7 @@ fun GlobalSearchOverlay(
                             unreadCount = state.unreadBadgeCounts[app.packageName] ?: 0,
                             isLocked = app.packageName in state.settings.lockedPackages,
                             loadIcon = loadIcon,
+                            getCachedIcon = getCachedIcon,
                             onClick = { onLaunchApp(app) },
                             onLongClick = {},
                             labelColor = MaterialTheme.colorScheme.onBackground,

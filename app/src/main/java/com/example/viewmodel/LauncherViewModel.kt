@@ -15,7 +15,6 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.AppRepository
 import com.example.data.ContactsAndStorageHelper
 import com.example.data.LauncherPreferencesRepository
-import com.example.data.NewsRepository
 import com.example.data.WeatherRepository
 import com.example.model.AppQuickShortcutInfo
 import com.example.model.AppStorageInfo
@@ -31,7 +30,6 @@ import com.example.model.InstalledAppInfo
 import com.example.model.LauncherSettings
 import com.example.model.LauncherThemePreset
 import com.example.model.LiveWallpaperEffect
-import com.example.model.NewsHeadline
 import com.example.model.NotificationDigestItem
 import com.example.model.SmartCategory
 import com.example.model.SystemWidgetProviderInfo
@@ -67,6 +65,7 @@ data class LauncherDragState(
     val folder: DesktopItem.AppFolder? = null,
     val desktopItemId: String? = null,
     val fromDrawer: Boolean = false,
+    val keepEditModeOnDrop: Boolean = false,
     val pointerInRoot: Offset = Offset.Zero,
 )
 
@@ -89,7 +88,6 @@ data class LauncherUiState(
     val contactsPermissionGranted: Boolean = false,
     val usageStatsGranted: Boolean = false,
     val weather: WeatherInfo = WeatherInfo("Lahore", 26, 30, 19, "Clear Sky", 0, false),
-    val newsHeadlines: List<NewsHeadline> = emptyList(),
     val appStorageList: List<AppStorageInfo> = emptyList(),
     val isLoadingStorage: Boolean = false,
     val searchContacts: List<ContactEntry> = emptyList(),
@@ -130,7 +128,6 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     private val appRepo = AppRepository(application)
     private val prefsRepo = LauncherPreferencesRepository(application)
     private val weatherRepo = WeatherRepository()
-    private val newsRepo = NewsRepository()
     val widgetHost = LauncherWidgetHost(application)
 
     private val _uiState = MutableStateFlow(LauncherUiState())
@@ -149,7 +146,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         observeData()
         observeUnreadCounts()
         refreshAppsAndIconPacks()
-        refreshWeatherAndNews()
+        refreshWeather()
     }
 
     private fun registerPackageListener() {
@@ -257,14 +254,18 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             val apps = appRepo.loadInstalledApps()
             val packs = appRepo.loadInstalledIconPacks()
             val providers = withContext(Dispatchers.IO) { widgetHost.getInstalledWidgetProviders() }
+            val telemetry = withContext(Dispatchers.IO) { appRepo.readDeviceTelemetry() }
             _allInstalledApps.value = apps
             refreshSystemCapabilities()
             _uiState.update {
                 it.copy(
                     iconPacks = packs,
                     systemWidgetProviders = providers,
-                    telemetry = appRepo.readDeviceTelemetry(),
+                    telemetry = telemetry,
                 )
+            }
+            launch(Dispatchers.IO) {
+                appRepo.preloadIcons(apps)
             }
             if (prefsRepo.desktopItemsFlow.first() == null && apps.isNotEmpty()) {
                 prefsRepo.saveDesktopItems(buildDefaultDesktop(apps))
@@ -277,16 +278,14 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun refreshWeatherAndNews() {
+    fun refreshWeather() {
         viewModelScope.launch {
             val city = _uiState.value.settings.weatherCity
             val weather = weatherRepo.fetchWeatherForCity(city)
-            val headlines = newsRepo.fetchTopHeadlines()
-            val telemetry = appRepo.readDeviceTelemetry()
+            val telemetry = withContext(Dispatchers.IO) { appRepo.readDeviceTelemetry() }
             _uiState.update {
                 it.copy(
                     weather = weather,
-                    newsHeadlines = headlines,
                     telemetry = telemetry,
                 )
             }
@@ -302,8 +301,11 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 accessibilityLockGranted = AliumAccessibilityService.isServiceEnabled(),
                 contactsPermissionGranted = ContactsAndStorageHelper.hasContactsPermission(ctx),
                 usageStatsGranted = ContactsAndStorageHelper.hasUsageStatsPermission(ctx),
-                telemetry = appRepo.readDeviceTelemetry(),
             )
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val telemetry = appRepo.readDeviceTelemetry()
+            _uiState.update { it.copy(telemetry = telemetry) }
         }
     }
 
@@ -314,12 +316,13 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 getApplication(),
                 _allInstalledApps.value,
             )
+            val telemetry = withContext(Dispatchers.IO) { appRepo.readDeviceTelemetry() }
             _uiState.update {
                 it.copy(
                     appStorageList = list,
                     isLoadingStorage = false,
                     usageStatsGranted = ContactsAndStorageHelper.hasUsageStatsPermission(getApplication()),
-                    telemetry = appRepo.readDeviceTelemetry(),
+                    telemetry = telemetry,
                 )
             }
         }
@@ -330,6 +333,11 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             val contacts = ContactsAndStorageHelper.searchContacts(getApplication(), query)
             _uiState.update { it.copy(searchContacts = contacts) }
         }
+    }
+
+    fun getCachedIconSync(packageName: String, activityName: String): ImageBitmap? {
+        val mono = _uiState.value.settings.iconFrame == IconFrameStyle.MONOCHROME_TINT
+        return appRepo.getCachedAppIcon(packageName, activityName, monochrome = mono)
     }
 
     suspend fun loadIconBitmap(packageName: String, activityName: String): ImageBitmap? {
@@ -572,16 +580,6 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         appRepo.openWebSearch(query)
     }
 
-    fun openUrl(url: String) {
-        try {
-            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            getApplication<Application>().startActivity(intent)
-        } catch (_: Exception) {
-        }
-    }
-
     fun openSystemClock() {
         appRepo.openSystemClock()
     }
@@ -633,6 +631,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 dragState = LauncherDragState(
                     app = app,
                     fromDrawer = true,
+                    keepEditModeOnDrop = false,
                     pointerInRoot = pointerInRoot,
                 ),
             )
@@ -653,6 +652,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                     folder = item as? DesktopItem.AppFolder,
                     desktopItemId = item.id,
                     fromDrawer = false,
+                    keepEditModeOnDrop = it.isEditMode,
                     pointerInRoot = pointerInRoot,
                 ),
             )
@@ -667,7 +667,13 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun cancelDrag() {
-        _uiState.update { it.copy(dragState = null) }
+        _uiState.update { state ->
+            val drag = state.dragState
+            state.copy(
+                dragState = null,
+                isEditMode = drag?.keepEditModeOnDrop ?: state.isEditMode,
+            )
+        }
     }
 
     fun finishDragOnDesktopSlot(
@@ -676,7 +682,12 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         mergeIntoFolder: Boolean = true,
     ) {
         val drag = _uiState.value.dragState ?: return
-        _uiState.update { it.copy(dragState = null) }
+        _uiState.update {
+            it.copy(
+                dragState = null,
+                isEditMode = drag.keepEditModeOnDrop,
+            )
+        }
 
         viewModelScope.launch {
             val cols = _uiState.value.settings.desktopColumns.coerceIn(4, 5)
@@ -783,7 +794,12 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     fun finishDragOnDock(dockInsertIndex: Int? = null) {
         val drag = _uiState.value.dragState ?: return
         val app = drag.app
-        _uiState.update { it.copy(dragState = null) }
+        _uiState.update {
+            it.copy(
+                dragState = null,
+                isEditMode = drag.keepEditModeOnDrop,
+            )
+        }
         if (app == null) return
 
         viewModelScope.launch {
@@ -802,7 +818,12 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     fun finishDragOnTopAction(action: String) {
         val drag = _uiState.value.dragState ?: return
-        _uiState.update { it.copy(dragState = null) }
+        _uiState.update {
+            it.copy(
+                dragState = null,
+                isEditMode = drag.keepEditModeOnDrop,
+            )
+        }
         when (action) {
             "remove" -> drag.desktopItemId?.let { removeDesktopItem(it) }
             "info" -> drag.app?.let { openAppInfo(it) }

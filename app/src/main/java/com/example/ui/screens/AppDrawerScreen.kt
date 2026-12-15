@@ -68,6 +68,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.testTag
@@ -90,6 +91,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 fun AppDrawerScreen(
     state: LauncherUiState,
     loadIcon: suspend (String, String) -> ImageBitmap?,
+    getCachedIcon: ((String, String) -> ImageBitmap?)? = null,
     onBack: () -> Unit,
     onLaunchApp: (InstalledAppInfo) -> Unit,
     onLongPressApp: (InstalledAppInfo) -> Unit,
@@ -249,6 +251,7 @@ fun AppDrawerScreen(
                         iconSize = 48.dp,
                         state = state,
                         loadIcon = loadIcon,
+                        getCachedIcon = getCachedIcon,
                         onLaunchApp = onLaunchApp,
                         onLongPressApp = onLongPressApp,
                         onStartDragFromDrawer = onStartDragFromDrawer,
@@ -266,6 +269,7 @@ fun AppDrawerScreen(
                 columns = settings.drawerColumns,
                 state = state,
                 loadIcon = loadIcon,
+                getCachedIcon = getCachedIcon,
                 onLaunchApp = onLaunchApp,
                 onLongPressApp = onLongPressApp,
                 onStartDragFromDrawer = onStartDragFromDrawer,
@@ -279,6 +283,7 @@ fun AppDrawerScreen(
                         columns = settings.drawerColumns,
                         state = state,
                         loadIcon = loadIcon,
+                        getCachedIcon = getCachedIcon,
                         onLaunchApp = onLaunchApp,
                         onLongPressApp = onLongPressApp,
                         onStartDragFromDrawer = onStartDragFromDrawer,
@@ -292,6 +297,7 @@ fun AppDrawerScreen(
                         columns = settings.drawerColumns,
                         state = state,
                         loadIcon = loadIcon,
+                        getCachedIcon = getCachedIcon,
                         onLaunchApp = onLaunchApp,
                         onLongPressApp = onLongPressApp,
                         onStartDragFromDrawer = onStartDragFromDrawer,
@@ -306,6 +312,7 @@ fun AppDrawerScreen(
                         onSelectCategory = { selectedCategory = it },
                         state = state,
                         loadIcon = loadIcon,
+                        getCachedIcon = getCachedIcon,
                         onLaunchApp = onLaunchApp,
                         onLongPressApp = onLongPressApp,
                         onStartDragFromDrawer = onStartDragFromDrawer,
@@ -323,6 +330,7 @@ private fun DrawerDraggableAppTile(
     iconSize: Dp,
     state: LauncherUiState,
     loadIcon: suspend (String, String) -> ImageBitmap?,
+    getCachedIcon: ((String, String) -> ImageBitmap?)?,
     onLaunchApp: (InstalledAppInfo) -> Unit,
     onLongPressApp: (InstalledAppInfo) -> Unit,
     onStartDragFromDrawer: (InstalledAppInfo, Offset) -> Unit,
@@ -332,6 +340,7 @@ private fun DrawerDraggableAppTile(
     val settings = state.settings
     val haptic = LocalHapticFeedback.current
     val viewConfig = LocalViewConfiguration.current
+    val dragThresholdPx = with(LocalDensity.current) { 10.dp.toPx() }
     var tileBounds by remember(app.componentKey) { mutableStateOf(Rect.Zero) }
     val isNew = remember(app.packageName, settings.seenPackages, app.firstInstallTime) {
         app.packageName !in settings.seenPackages &&
@@ -389,7 +398,7 @@ private fun DrawerDraggableAppTile(
                                 }
                                 break
                             }
-                            if (!dragStarted && (ch.position - startPos).getDistance() > 12f) {
+                            if (!dragStarted && (ch.position - startPos).getDistance() > dragThresholdPx) {
                                 dragStarted = true
                                 val rootPos = tileBounds.topLeft + ch.position
                                 onStartDragFromDrawer(app, rootPos)
@@ -415,6 +424,7 @@ private fun DrawerDraggableAppTile(
             isLocked = app.packageName in settings.lockedPackages,
             labelSizeSp = settings.labelSizeSp,
             loadIcon = loadIcon,
+            getCachedIcon = getCachedIcon,
             onClick = { onLaunchApp(app) },
             onLongClick = { onLongPressApp(app) },
             labelColor = labelColor,
@@ -430,6 +440,7 @@ private fun VerticalAppGrid(
     columns: Int,
     state: LauncherUiState,
     loadIcon: suspend (String, String) -> ImageBitmap?,
+    getCachedIcon: ((String, String) -> ImageBitmap?)?,
     onLaunchApp: (InstalledAppInfo) -> Unit,
     onLongPressApp: (InstalledAppInfo) -> Unit,
     onStartDragFromDrawer: (InstalledAppInfo, Offset) -> Unit,
@@ -458,6 +469,7 @@ private fun VerticalAppGrid(
                 iconSize = state.settings.iconSizeDp.dp,
                 state = state,
                 loadIcon = loadIcon,
+                getCachedIcon = getCachedIcon,
                 onLaunchApp = onLaunchApp,
                 onLongPressApp = onLongPressApp,
                 onStartDragFromDrawer = onStartDragFromDrawer,
@@ -473,6 +485,7 @@ private fun VerticalAppGridWithFastScroller(
     columns: Int,
     state: LauncherUiState,
     loadIcon: suspend (String, String) -> ImageBitmap?,
+    getCachedIcon: ((String, String) -> ImageBitmap?)?,
     onLaunchApp: (InstalledAppInfo) -> Unit,
     onLongPressApp: (InstalledAppInfo) -> Unit,
     onStartDragFromDrawer: (InstalledAppInfo, Offset) -> Unit,
@@ -500,6 +513,7 @@ private fun VerticalAppGridWithFastScroller(
                     iconSize = state.settings.iconSizeDp.dp,
                     state = state,
                     loadIcon = loadIcon,
+                    getCachedIcon = getCachedIcon,
                     onLaunchApp = onLaunchApp,
                     onLongPressApp = onLongPressApp,
                     onStartDragFromDrawer = onStartDragFromDrawer,
@@ -543,6 +557,7 @@ private fun Paged3DAppDrawer(
     columns: Int,
     state: LauncherUiState,
     loadIcon: suspend (String, String) -> ImageBitmap?,
+    getCachedIcon: ((String, String) -> ImageBitmap?)?,
     onLaunchApp: (InstalledAppInfo) -> Unit,
     onLongPressApp: (InstalledAppInfo) -> Unit,
     onStartDragFromDrawer: (InstalledAppInfo, Offset) -> Unit,
@@ -574,6 +589,7 @@ private fun Paged3DAppDrawer(
                         iconSize = state.settings.iconSizeDp.dp,
                         state = state,
                         loadIcon = loadIcon,
+                        getCachedIcon = getCachedIcon,
                         onLaunchApp = onLaunchApp,
                         onLongPressApp = onLongPressApp,
                         onStartDragFromDrawer = onStartDragFromDrawer,
@@ -611,6 +627,7 @@ private fun SmartFoldersDrawerContent(
     onSelectCategory: (SmartCategory?) -> Unit,
     state: LauncherUiState,
     loadIcon: suspend (String, String) -> ImageBitmap?,
+    getCachedIcon: ((String, String) -> ImageBitmap?)?,
     onLaunchApp: (InstalledAppInfo) -> Unit,
     onLongPressApp: (InstalledAppInfo) -> Unit,
     onStartDragFromDrawer: (InstalledAppInfo, Offset) -> Unit,
@@ -647,6 +664,7 @@ private fun SmartFoldersDrawerContent(
                 columns = state.settings.drawerColumns,
                 state = state,
                 loadIcon = loadIcon,
+                getCachedIcon = getCachedIcon,
                 onLaunchApp = onLaunchApp,
                 onLongPressApp = onLongPressApp,
                 onStartDragFromDrawer = onStartDragFromDrawer,
@@ -721,6 +739,7 @@ private fun SmartFoldersDrawerContent(
                                 iconSize = 46.dp,
                                 state = state,
                                 loadIcon = loadIcon,
+                                getCachedIcon = getCachedIcon,
                                 onLaunchApp = onLaunchApp,
                                 onLongPressApp = onLongPressApp,
                                 onStartDragFromDrawer = onStartDragFromDrawer,
