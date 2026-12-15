@@ -61,7 +61,9 @@ import androidx.compose.ui.unit.sp
 import com.example.model.IconFrameStyle
 import com.example.model.IconShapeStyle
 import com.example.model.InstalledAppInfo
+import com.example.model.NotificationBadgeStyle
 import com.example.ui.theme.LocalAliumTokens
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -89,6 +91,16 @@ fun iconShapeFor(style: IconShapeStyle): Shape = when (style) {
     }
 }
 
+private val DYNAMIC_BADGE_PALETTE = listOf(
+    Color(0xFF22C55E),
+    Color(0xFF3B82F6),
+    Color(0xFFEC4899),
+    Color(0xFFF59E0B),
+    Color(0xFF8B5CF6),
+    Color(0xFF06B6D4),
+    Color(0xFFEF4444),
+)
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun AppIconTile(
@@ -106,7 +118,10 @@ fun AppIconTile(
     labelColor: Color = Color.White,
     labelSizeSp: Int = 12,
     unreadCount: Int = 0,
+    badgeStyle: NotificationBadgeStyle = NotificationBadgeStyle.NUMERIC_PILL,
+    isNewInstall: Boolean = false,
     isLocked: Boolean = false,
+    clickableEnabled: Boolean = true,
 ) {
     val haptic = LocalHapticFeedback.current
     val tokens = LocalAliumTokens.current
@@ -114,7 +129,10 @@ fun AppIconTile(
     val isPressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
         targetValue = if (isPressed) 0.90f else 1f,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMediumLow,
+        ),
         label = "icon_press_scale",
     )
 
@@ -124,18 +142,27 @@ fun AppIconTile(
     }
 
     val shape = remember(shapeStyle) { iconShapeFor(shapeStyle) }
+    val dynamicBadgeColor = remember(app.packageName) {
+        DYNAMIC_BADGE_PALETTE[abs(app.packageName.hashCode()) % DYNAMIC_BADGE_PALETTE.size]
+    }
 
     Column(
         modifier = modifier
             .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
             .scale(scale)
-            .combinedClickable(
-                interactionSource = interactionSource,
-                indication = null,
-                onClick = onClick,
-                onLongClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    onLongClick()
+            .then(
+                if (clickableEnabled) {
+                    Modifier.combinedClickable(
+                        interactionSource = interactionSource,
+                        indication = null,
+                        onClick = onClick,
+                        onLongClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onLongClick()
+                        },
+                    )
+                } else {
+                    Modifier
                 },
             )
             .padding(horizontal = 4.dp, vertical = 4.dp)
@@ -154,24 +181,79 @@ fun AppIconTile(
                 accentSecondary = tokens.accentSecondary,
             )
             if (showNotificationDot && unreadCount > 0) {
+                when (badgeStyle) {
+                    NotificationBadgeStyle.NUMERIC_PILL -> {
+                        Box(
+                            modifier = Modifier
+                                .offset(x = 4.dp, y = (-4).dp)
+                                .sizeIn(minWidth = 18.dp, minHeight = 18.dp)
+                                .clip(CircleShape)
+                                .background(tokens.accentPrimary)
+                                .border(1.5.dp, Color.Black.copy(alpha = 0.7f), CircleShape)
+                                .padding(horizontal = 4.dp, vertical = 1.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = if (unreadCount > 99) "99+" else unreadCount.toString(),
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 9.sp,
+                                    lineHeight = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                ),
+                                color = MaterialTheme.colorScheme.onPrimary,
+                            )
+                        }
+                    }
+                    NotificationBadgeStyle.MINIMAL_DOT -> {
+                        Box(
+                            modifier = Modifier
+                                .offset(x = 2.dp, y = (-2).dp)
+                                .size(11.dp)
+                                .clip(CircleShape)
+                                .background(tokens.accentPrimary)
+                                .border(1.5.dp, Color.Black.copy(alpha = 0.7f), CircleShape),
+                        )
+                    }
+                    NotificationBadgeStyle.DYNAMIC_COLOR_DOT -> {
+                        Box(
+                            modifier = Modifier
+                                .offset(x = 3.dp, y = (-3).dp)
+                                .sizeIn(minWidth = 16.dp, minHeight = 16.dp)
+                                .clip(CircleShape)
+                                .background(dynamicBadgeColor)
+                                .border(1.5.dp, Color.Black.copy(alpha = 0.7f), CircleShape)
+                                .padding(horizontal = 3.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = if (unreadCount > 99) "99+" else unreadCount.toString(),
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 8.sp,
+                                    lineHeight = 9.sp,
+                                    fontWeight = FontWeight.Bold,
+                                ),
+                                color = Color.White,
+                            )
+                        }
+                    }
+                }
+            } else if (isNewInstall) {
                 Box(
                     modifier = Modifier
-                        .offset(x = 4.dp, y = (-4).dp)
-                        .sizeIn(minWidth = 18.dp, minHeight = 18.dp)
-                        .clip(CircleShape)
-                        .background(tokens.accentPrimary)
-                        .border(1.5.dp, Color.Black.copy(alpha = 0.7f), CircleShape)
+                        .offset(x = 3.dp, y = (-3).dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(tokens.accentSecondary)
+                        .border(1.dp, Color.Black.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
                         .padding(horizontal = 4.dp, vertical = 1.dp),
-                    contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        text = if (unreadCount > 9) "9+" else unreadCount.toString(),
+                        text = "NEW",
                         style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 9.sp,
-                            lineHeight = 10.sp,
+                            fontSize = 7.sp,
+                            lineHeight = 8.sp,
                             fontWeight = FontWeight.Bold,
                         ),
-                        color = MaterialTheme.colorScheme.onPrimary,
+                        color = Color.White,
                     )
                 }
             }

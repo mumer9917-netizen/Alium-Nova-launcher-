@@ -16,15 +16,16 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateZoom
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -37,6 +38,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -44,11 +46,17 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.EditNote
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Newspaper
+import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.RemoveCircleOutline
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Tune
@@ -56,7 +64,9 @@ import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -79,7 +89,9 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -93,6 +105,7 @@ import coil.compose.AsyncImage
 import com.example.model.BUILT_IN_WALLPAPERS
 import com.example.model.BuiltInWidgetType
 import com.example.model.DesktopItem
+import com.example.model.DiyThemeConfig
 import com.example.model.DockStyle
 import com.example.model.FolderStyle
 import com.example.model.GestureAction
@@ -100,6 +113,8 @@ import com.example.model.IconFrameStyle
 import com.example.model.IconShapeStyle
 import com.example.model.InstalledAppInfo
 import com.example.model.LiveWallpaperEffect
+import com.example.model.NotificationBadgeStyle
+import com.example.service.AliumNotificationListenerService
 import com.example.ui.components.AppIconTile
 import com.example.ui.components.ClockWeatherWidget
 import com.example.ui.components.DesktopEditModeBar
@@ -107,6 +122,7 @@ import com.example.ui.components.DesktopSearchBarWidget
 import com.example.ui.components.DeviceStatsWidget
 import com.example.ui.components.FramedAppIconBitmap
 import com.example.ui.components.LiveWallpaperCanvas
+import com.example.ui.components.ProceduralWallpaperCanvas
 import com.example.ui.components.QuickTogglesWidget
 import com.example.ui.components.iconShapeFor
 import com.example.ui.components.pagerTransitionEffect
@@ -114,6 +130,23 @@ import com.example.ui.theme.LocalAliumTokens
 import com.example.viewmodel.LauncherDestination
 import com.example.viewmodel.LauncherUiState
 import com.example.widget.LauncherWidgetHost
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
+
+class LauncherDropTargets {
+    val slotBounds = mutableStateMapOf<Pair<Int, Int>, Rect>()
+    val dockSlotBounds = mutableStateMapOf<Int, Rect>()
+    var dockAreaBounds by mutableStateOf(Rect.Zero)
+    val topActionBounds = mutableStateMapOf<String, Rect>()
+    var desktopAreaBounds by mutableStateOf(Rect.Zero)
+    var currentDesktopPage by mutableStateOf(0)
+
+    fun clearTransient() {
+        slotBounds.clear()
+        dockSlotBounds.clear()
+        topActionBounds.clear()
+    }
+}
 
 @Composable
 fun WallpaperBackdrop(
@@ -121,6 +154,7 @@ fun WallpaperBackdrop(
     customWallpaperUri: String?,
     liveEffect: LiveWallpaperEffect,
     dimAlpha: Float,
+    diyTheme: DiyThemeConfig = DiyThemeConfig(),
     modifier: Modifier = Modifier,
 ) {
     val builtIn = remember(wallpaperId) {
@@ -138,6 +172,20 @@ fun WallpaperBackdrop(
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
                 )
+            }
+            diyTheme.useCustomGradientWallpaper -> {
+                val baseBg = if (diyTheme.isDark) Color(0xFF0A0E17) else Color(0xFFF4F7FB)
+                ProceduralWallpaperCanvas(
+                    colors = listOf(
+                        Color(diyTheme.primaryColorHex),
+                        Color(diyTheme.secondaryColorHex),
+                        baseBg,
+                    ),
+                    styleIndex = diyTheme.gradientStyleIndex,
+                )
+            }
+            builtIn.gradientColors != null -> {
+                ProceduralWallpaperCanvas(colors = builtIn.gradientColors)
             }
             else -> {
                 Image(
@@ -160,6 +208,7 @@ fun WallpaperBackdrop(
 fun HomeWorkspaceScreen(
     state: LauncherUiState,
     widgetHost: LauncherWidgetHost,
+    dropTargets: LauncherDropTargets,
     loadIcon: suspend (String, String) -> ImageBitmap?,
     onSetActivePage: (Int) -> Unit,
     onLaunchApp: (InstalledAppInfo) -> Unit,
@@ -169,11 +218,13 @@ fun HomeWorkspaceScreen(
     onSetEditMode: (Boolean) -> Unit,
     onOpenControlCenter: () -> Unit,
     onRemoveDesktopItem: (String) -> Unit,
-    onReorderOrMergeItems: (String, String, Boolean) -> Unit,
     onOpenWidgetPicker: () -> Unit,
     onOpenEffectsPicker: () -> Unit,
     onAddDesktopPage: () -> Unit,
+    onRemoveDesktopPage: (Int) -> Unit,
+    onSetDefaultHomePage: (Int) -> Unit,
     onEditDock: () -> Unit,
+    onDockSwipeUp: (InstalledAppInfo) -> Unit,
     onExecuteGesture: (GestureAction) -> Unit,
     onOpenClock: () -> Unit,
     onRefreshWeatherAndNews: () -> Unit,
@@ -182,6 +233,9 @@ fun HomeWorkspaceScreen(
     onOpenSystemSettings: (String) -> Unit,
     onOpenUrl: (String) -> Unit,
     onRequestSetDefaultLauncher: () -> Unit,
+    onDismissOnboarding: () -> Unit,
+    onUpdateHubNote: (String) -> Unit,
+    onStartDragDesktopItem: (DesktopItem, InstalledAppInfo?, Offset) -> Unit,
 ) {
     BackHandler(enabled = state.isEditMode) {
         onSetEditMode(false)
@@ -190,19 +244,58 @@ fun HomeWorkspaceScreen(
     val settings = state.settings
     val tokens = LocalAliumTokens.current
     val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current
 
     val hasMinusOne = settings.minusOneEnabled
-    val totalPagerPages = settings.desktopPageCount + if (hasMinusOne) 1 else 0
-    val initialPage = if (hasMinusOne) 1 else 0
+    val desktopCount = settings.desktopPageCount.coerceIn(1, 6)
+    val useLoopMultiplier = settings.infiniteDesktopLoop && !hasMinusOne && desktopCount > 1
+    val totalPagerPages = when {
+        useLoopMultiplier -> desktopCount * 100
+        hasMinusOne -> desktopCount + 1
+        else -> desktopCount
+    }
+    val initialHomeOffset = settings.defaultHomePageIndex.coerceIn(0, desktopCount - 1)
+    val initialPage = when {
+        useLoopMultiplier -> (desktopCount * 50) + initialHomeOffset
+        hasMinusOne -> 1 + initialHomeOffset
+        else -> initialHomeOffset
+    }
 
     val pagerState = rememberPagerState(
-        initialPage = initialPage,
+        initialPage = initialPage.coerceIn(0, (totalPagerPages - 1).coerceAtLeast(0)),
         pageCount = { totalPagerPages },
     )
 
-    LaunchedEffect(pagerState.currentPage, hasMinusOne) {
-        val desktopIdx = if (hasMinusOne) (pagerState.currentPage - 1).coerceAtLeast(0) else pagerState.currentPage
+    LaunchedEffect(pagerState.currentPage, hasMinusOne, desktopCount, useLoopMultiplier) {
+        val desktopIdx = when {
+            useLoopMultiplier -> pagerState.currentPage % desktopCount
+            hasMinusOne -> (pagerState.currentPage - 1).coerceIn(0, desktopCount - 1)
+            else -> pagerState.currentPage.coerceIn(0, desktopCount - 1)
+        }
+        dropTargets.currentDesktopPage = desktopIdx
         onSetActivePage(desktopIdx)
+    }
+
+    // Cross-page auto-scroll when dragging near left/right edge
+    val dragPointer = state.dragState?.pointerInRoot
+    LaunchedEffect(dragPointer, state.dragState != null) {
+        if (dragPointer == null) return@LaunchedEffect
+        val bounds = dropTargets.desktopAreaBounds
+        if (bounds == Rect.Zero) return@LaunchedEffect
+        val edgePx = with(density) { 40.dp.toPx() }
+        if (dragPointer.x < bounds.left + edgePx) {
+            delay(420L)
+            val prev = pagerState.currentPage - 1
+            if (prev >= 0) {
+                pagerState.animateScrollToPage(prev)
+            }
+        } else if (dragPointer.x > bounds.right - edgePx) {
+            delay(420L)
+            val next = pagerState.currentPage + 1
+            if (next < totalPagerPages) {
+                pagerState.animateScrollToPage(next)
+            }
+        }
     }
 
     val appMap = remember(state.visibleApps) {
@@ -219,34 +312,37 @@ fun HomeWorkspaceScreen(
                 settings.swipeDownAction,
                 settings.doubleTapAction,
                 state.isEditMode,
+                state.dragState != null,
             ) {
                 detectTapGestures(
                     onDoubleTap = {
-                        if (!state.isEditMode) {
+                        if (!state.isEditMode && state.dragState == null) {
                             onExecuteGesture(settings.doubleTapAction)
                         }
                     },
                     onLongPress = {
-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        onSetEditMode(!state.isEditMode)
+                        if (state.dragState == null) {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onSetEditMode(!state.isEditMode)
+                        }
                     },
                 )
             }
-            .pointerInput(settings.swipeUpAction, settings.swipeDownAction, state.isEditMode) {
-                if (!state.isEditMode) {
-                    detectVerticalDragGestures(
-                        onDragStart = { dragDeltaY = 0f },
-                        onVerticalDrag = { _, dragAmount -> dragDeltaY += dragAmount },
-                        onDragEnd = {
-                            if (dragDeltaY < -110f) {
+            .pointerInput(settings.swipeUpAction, settings.swipeDownAction, state.isEditMode, state.dragState != null) {
+                detectVerticalDragGestures(
+                    onDragStart = { dragDeltaY = 0f },
+                    onVerticalDrag = { _, dragAmount -> dragDeltaY += dragAmount },
+                    onDragEnd = {
+                        if (!state.isEditMode && state.dragState == null) {
+                            if (dragDeltaY < -85f) {
                                 onExecuteGesture(settings.swipeUpAction)
-                            } else if (dragDeltaY > 110f) {
+                            } else if (dragDeltaY > 95f) {
                                 onExecuteGesture(settings.swipeDownAction)
                             }
-                            dragDeltaY = 0f
-                        },
-                    )
-                }
+                        }
+                        dragDeltaY = 0f
+                    },
+                )
             }
             .pointerInput(settings.twoFingerSpreadAction) {
                 awaitEachGesture {
@@ -269,10 +365,23 @@ fun HomeWorkspaceScreen(
                 }
             }
             .statusBarsPadding()
+            .displayCutoutPadding()
             .navigationBarsPadding(),
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            if (!state.isDefaultLauncher && !state.isEditMode) {
+            // Top Floating Drop Bar when dragging an app/shortcut
+            AnimatedVisibility(
+                visible = state.dragState != null,
+                enter = slideInVertically { -it } + fadeIn(),
+                exit = slideOutVertically { -it } + fadeOut(),
+            ) {
+                DragTopActionBar(
+                    dragState = state.dragState,
+                    dropTargets = dropTargets,
+                )
+            }
+
+            if (!state.isDefaultLauncher && !state.isEditMode && state.dragState == null) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -306,16 +415,27 @@ fun HomeWorkspaceScreen(
 
             HorizontalPager(
                 state = pagerState,
-                userScrollEnabled = !state.isEditMode,
+                userScrollEnabled = state.dragState == null && !state.isEditMode,
+                beyondViewportPageCount = 1,
+                flingBehavior = PagerDefaults.flingBehavior(state = pagerState),
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxWidth(),
+                    .fillMaxWidth()
+                    .onGloballyPositioned { coords ->
+                        dropTargets.desktopAreaBounds = coords.boundsInRoot()
+                    },
             ) { page ->
-                val modifier = Modifier
+                val isUtilityPage = hasMinusOne && page == 0
+                val pageModifier = Modifier
                     .fillMaxSize()
-                    .pagerTransitionEffect(pagerState, page, settings.desktopTransition)
+                    .pagerTransitionEffect(
+                        pagerState = pagerState,
+                        page = page,
+                        effect = settings.desktopTransition,
+                        gentleUtilityPage = isUtilityPage,
+                    )
 
-                if (hasMinusOne && page == 0) {
+                if (isUtilityPage) {
                     MinusOneUtilityPage(
                         state = state,
                         loadIcon = loadIcon,
@@ -328,10 +448,15 @@ fun HomeWorkspaceScreen(
                         onOpenSystemSettings = onOpenSystemSettings,
                         onOpenClock = onOpenClock,
                         onOpenUrl = onOpenUrl,
-                        modifier = modifier,
+                        onUpdateHubNote = onUpdateHubNote,
+                        modifier = pageModifier,
                     )
                 } else {
-                    val desktopPageIdx = if (hasMinusOne) page - 1 else page
+                    val desktopPageIdx = when {
+                        useLoopMultiplier -> page % desktopCount
+                        hasMinusOne -> page - 1
+                        else -> page
+                    }
                     val pageItems = remember(state.desktopItems, desktopPageIdx) {
                         state.desktopItems.filter { it.pageIndex == desktopPageIdx }
                     }
@@ -341,24 +466,33 @@ fun HomeWorkspaceScreen(
                         appMap = appMap,
                         state = state,
                         widgetHost = widgetHost,
+                        dropTargets = dropTargets,
                         loadIcon = loadIcon,
                         onLaunchApp = onLaunchApp,
                         onLongPressApp = onLongPressApp,
                         onOpenFolder = onOpenFolder,
                         onRemoveItem = onRemoveDesktopItem,
-                        onReorderOrMergeItems = onReorderOrMergeItems,
                         onNavigate = onNavigate,
                         onOpenClock = onOpenClock,
                         onRefreshWeather = onRefreshWeatherAndNews,
                         onRefreshTelemetry = onRefreshTelemetry,
                         onToggleFlashlight = onToggleFlashlight,
                         onOpenSystemSettings = onOpenSystemSettings,
-                        modifier = modifier,
+                        onRequestSetDefaultLauncher = onRequestSetDefaultLauncher,
+                        onDismissOnboarding = onDismissOnboarding,
+                        onStartDragDesktopItem = onStartDragDesktopItem,
+                        modifier = pageModifier,
                     )
                 }
             }
 
             // Page indicator dots
+            val displayDotCount = desktopCount + if (hasMinusOne) 1 else 0
+            val activeDotIndex = when {
+                hasMinusOne -> pagerState.currentPage.coerceIn(0, displayDotCount - 1)
+                useLoopMultiplier -> pagerState.currentPage % desktopCount
+                else -> pagerState.currentPage.coerceIn(0, displayDotCount - 1)
+            }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -366,8 +500,8 @@ fun HomeWorkspaceScreen(
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                for (i in 0 until totalPagerPages) {
-                    val isCurrent = i == pagerState.currentPage
+                for (i in 0 until displayDotCount) {
+                    val isCurrent = i == activeDotIndex
                     val isUtility = hasMinusOne && i == 0
                     Box(
                         modifier = Modifier
@@ -386,11 +520,14 @@ fun HomeWorkspaceScreen(
             }
 
             AnimatedVisibility(
-                visible = state.isEditMode,
+                visible = state.isEditMode && state.dragState == null,
                 enter = slideInVertically { it } + fadeIn(),
                 exit = slideOutVertically { it } + fadeOut(),
             ) {
                 DesktopEditModeBar(
+                    currentDesktopPage = state.activeDesktopPage,
+                    totalDesktopPages = desktopCount,
+                    isDefaultHomePage = state.activeDesktopPage == settings.defaultHomePageIndex,
                     onWallpapers = {
                         onSetEditMode(false)
                         onNavigate(LauncherDestination.THEMES_AND_ICONS)
@@ -406,26 +543,34 @@ fun HomeWorkspaceScreen(
                         onNavigate(LauncherDestination.SETTINGS)
                     },
                     onAddPage = onAddDesktopPage,
+                    onRemovePage = { onRemoveDesktopPage(state.activeDesktopPage) },
+                    onSetHomePage = { onSetDefaultHomePage(state.activeDesktopPage) },
                     onDone = { onSetEditMode(false) },
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
                 )
             }
 
-            if (!state.isEditMode && settings.dockEnabled) {
+            if ((!state.isEditMode || state.dragState != null) && settings.dockEnabled) {
                 LauncherDockBar(
                     dockApps = state.dockApps,
                     dockStyle = settings.dockStyle,
+                    dockSlotCount = settings.dockSlotCount,
+                    dockPagesCount = settings.dockPagesCount,
                     showLabels = settings.showDockLabels,
                     shapeStyle = settings.iconShape,
                     frameStyle = settings.iconFrame,
                     showNotificationDots = settings.showNotificationDots,
+                    badgeStyle = settings.notificationBadgeStyle,
                     unreadCounts = state.unreadBadgeCounts,
                     lockedPackages = settings.lockedPackages,
                     labelSizeSp = settings.labelSizeSp,
                     labelColor = settings.labelColorMode.color ?: tokens.accentPrimary,
+                    dropTargets = dropTargets,
+                    isDragging = state.dragState != null,
                     loadIcon = loadIcon,
                     onLaunchApp = onLaunchApp,
                     onLongPressApp = { app -> onLongPressApp(app, null) },
+                    onDockSwipeUp = onDockSwipeUp,
                     onOpenDrawer = { onNavigate(LauncherDestination.APP_DRAWER) },
                     onEditDock = onEditDock,
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
@@ -458,44 +603,170 @@ fun HomeWorkspaceScreen(
 }
 
 @Composable
+private fun DragTopActionBar(
+    dragState: com.example.viewmodel.LauncherDragState?,
+    dropTargets: LauncherDropTargets,
+) {
+    val tokens = LocalAliumTokens.current
+    val pointer = dragState?.pointerInRoot ?: Offset.Zero
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (dragState?.desktopItemId != null) {
+            DropActionPill(
+                actionKey = "remove",
+                icon = Icons.Rounded.RemoveCircleOutline,
+                label = "Remove",
+                color = tokens.accentPrimary,
+                pointer = pointer,
+                dropTargets = dropTargets,
+                modifier = Modifier.weight(1f),
+            )
+        }
+        if (dragState?.app != null) {
+            DropActionPill(
+                actionKey = "info",
+                icon = Icons.Rounded.Info,
+                label = "App Info",
+                color = tokens.accentSecondary,
+                pointer = pointer,
+                dropTargets = dropTargets,
+                modifier = Modifier.weight(1f),
+            )
+            if (!dragState.app.isSystemApp) {
+                DropActionPill(
+                    actionKey = "uninstall",
+                    icon = Icons.Rounded.Delete,
+                    label = "Uninstall",
+                    color = MaterialTheme.colorScheme.error,
+                    pointer = pointer,
+                    dropTargets = dropTargets,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DropActionPill(
+    actionKey: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    color: Color,
+    pointer: Offset,
+    dropTargets: LauncherDropTargets,
+    modifier: Modifier = Modifier,
+) {
+    var bounds by remember { mutableStateOf(Rect.Zero) }
+    val hovered = bounds != Rect.Zero && bounds.contains(pointer)
+    Row(
+        modifier = modifier
+            .heightIn(min = 44.dp)
+            .onGloballyPositioned { coords ->
+                bounds = coords.boundsInRoot()
+                dropTargets.topActionBounds[actionKey] = bounds
+            }
+            .clip(RoundedCornerShape(16.dp))
+            .background(if (hovered) color.copy(alpha = 0.35f) else Color.Black.copy(alpha = 0.65f))
+            .border(
+                width = if (hovered) 2.dp else 1.dp,
+                color = if (hovered) color else color.copy(alpha = 0.55f),
+                shape = RoundedCornerShape(16.dp),
+            )
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, contentDescription = label, tint = color, modifier = Modifier.size(18.dp))
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = Color.White,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
 private fun DesktopPageContent(
     pageIndex: Int,
     items: List<DesktopItem>,
     appMap: Map<String, InstalledAppInfo>,
     state: LauncherUiState,
     widgetHost: LauncherWidgetHost,
+    dropTargets: LauncherDropTargets,
     loadIcon: suspend (String, String) -> ImageBitmap?,
     onLaunchApp: (InstalledAppInfo) -> Unit,
     onLongPressApp: (InstalledAppInfo, String?) -> Unit,
     onOpenFolder: (String) -> Unit,
     onRemoveItem: (String) -> Unit,
-    onReorderOrMergeItems: (String, String, Boolean) -> Unit,
     onNavigate: (LauncherDestination) -> Unit,
     onOpenClock: () -> Unit,
     onRefreshWeather: () -> Unit,
     onRefreshTelemetry: () -> Unit,
     onToggleFlashlight: () -> Unit,
     onOpenSystemSettings: (String) -> Unit,
+    onRequestSetDefaultLauncher: () -> Unit,
+    onDismissOnboarding: () -> Unit,
+    onStartDragDesktopItem: (DesktopItem, InstalledAppInfo?, Offset) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val settings = state.settings
     val tokens = LocalAliumTokens.current
+    val haptic = LocalHapticFeedback.current
+    val viewConfig = LocalViewConfiguration.current
     val resolvedLabelColor = settings.labelColorMode.color ?: tokens.accentPrimary
     val builtInWidgets = items.filterIsInstance<DesktopItem.BuiltInWidget>()
     val systemWidgets = items.filterIsInstance<DesktopItem.SystemWidget>()
     val gridEntries = items.filter { it !is DesktopItem.BuiltInWidget && it !is DesktopItem.SystemWidget }
     val cols = settings.desktopColumns.coerceIn(4, 5)
-    val rows = gridEntries.chunked(cols)
 
-    val itemBoundsMap = remember { mutableStateMapOf<String, Rect>() }
-    var draggingItemId by remember { mutableStateOf<String?>(null) }
-    var hoverTargetId by remember { mutableStateOf<String?>(null) }
+    val slottedMap = remember(gridEntries) {
+        val map = mutableMapOf<Int, DesktopItem>()
+        var fallback = 0
+        gridEntries.forEach { item ->
+            val rawSlot = when (item) {
+                is DesktopItem.AppShortcut -> item.slotIndex
+                is DesktopItem.AppFolder -> item.slotIndex
+                else -> -1
+            }
+            var target = if (rawSlot >= 0) rawSlot else fallback
+            while (target in map) target++
+            map[target] = item
+            fallback = target + 1
+        }
+        map.toMap()
+    }
+    val minSlots = if (state.isEditMode || state.dragState != null) cols * 4 else cols * 3
+    val highestSlot = maxOf(minSlots - 1, slottedMap.keys.maxOrNull() ?: 0)
+    val rowCount = (highestSlot / cols) + 1
+
+    val dragPointer = state.dragState?.pointerInRoot
 
     LazyColumn(
         modifier = modifier.padding(horizontal = 16.dp),
         contentPadding = PaddingValues(top = 10.dp, bottom = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
+        if (pageIndex == 0 && !settings.onboardingCompleted && !state.isEditMode && state.dragState == null) {
+            item(key = "onboarding_card") {
+                FirstRunSetupCard(
+                    isDefaultLauncher = state.isDefaultLauncher,
+                    notificationsGranted = state.notificationAccessGranted,
+                    onSetDefault = onRequestSetDefaultLauncher,
+                    onEnableNotifications = { onNavigate(LauncherDestination.SETTINGS) },
+                    onOpenThemes = { onNavigate(LauncherDestination.THEMES_AND_ICONS) },
+                    onDismiss = onDismissOnboarding,
+                )
+            }
+        }
+
         if (pageIndex == 0 && settings.showClockWidgetOnDesktop) {
             item(key = "header_clock_widget") {
                 ClockWeatherWidget(
@@ -603,83 +874,145 @@ private fun DesktopPageContent(
             }
         }
 
-        items(rows) { rowItems ->
+        items(rowCount, key = { r -> "slot_row_${pageIndex}_$r" }) { rowIndex ->
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 for (col in 0 until cols) {
-                    val entry = rowItems.getOrNull(col)
-                    if (entry == null) {
-                        Spacer(modifier = Modifier.weight(1f))
-                        continue
-                    }
-
-                    val isBeingDragged = draggingItemId == entry.id
-                    val isHoverTarget = hoverTargetId == entry.id && draggingItemId != entry.id
-                    var myBounds by remember(entry.id) { mutableStateOf(Rect.Zero) }
+                    val slotIdx = rowIndex * cols + col
+                    val entry = slottedMap[slotIdx]
+                    var cellBounds by remember(pageIndex, slotIdx) { mutableStateOf(Rect.Zero) }
+                    val isBeingDragged = entry != null && state.dragState?.desktopItemId == entry.id
+                    val isHoverTarget = dragPointer != null &&
+                        cellBounds != Rect.Zero &&
+                        cellBounds.contains(dragPointer) &&
+                        !isBeingDragged
 
                     Box(
                         modifier = Modifier
                             .weight(1f)
+                            .heightIn(min = 86.dp)
                             .zIndex(if (isBeingDragged) 2f else 0f)
                             .onGloballyPositioned { coords ->
                                 val rect = coords.boundsInRoot()
-                                myBounds = rect
-                                itemBoundsMap[entry.id] = rect
+                                cellBounds = rect
+                                dropTargets.slotBounds[pageIndex to slotIdx] = rect
                             }
                             .then(
-                                if (isHoverTarget) {
-                                    Modifier
+                                when {
+                                    isHoverTarget -> Modifier
                                         .clip(RoundedCornerShape(18.dp))
-                                        .background(tokens.accentPrimary.copy(alpha = 0.25f))
-                                        .border(1.5.dp, tokens.accentPrimary, RoundedCornerShape(18.dp))
-                                } else if (isBeingDragged) {
-                                    Modifier
+                                        .background(tokens.accentPrimary.copy(alpha = 0.28f))
+                                        .border(1.8.dp, tokens.accentPrimary, RoundedCornerShape(18.dp))
+                                    state.dragState != null && entry == null -> Modifier
                                         .clip(RoundedCornerShape(18.dp))
-                                        .background(Color.White.copy(alpha = 0.16f))
+                                        .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(18.dp))
+                                    isBeingDragged -> Modifier
+                                        .clip(RoundedCornerShape(18.dp))
+                                        .background(Color.White.copy(alpha = 0.10f))
+                                    else -> Modifier
+                                },
+                            )
+                            .then(
+                                if (entry != null) {
+                                    val shortcutApp = if (entry is DesktopItem.AppShortcut) {
+                                        appMap["${entry.packageName}/${entry.activityName}"]
+                                    } else {
+                                        null
+                                    }
+                                    Modifier.pointerInput(entry.id, state.isEditMode, shortcutApp?.componentKey) {
+                                        awaitEachGesture {
+                                            val down = awaitFirstDown(requireUnconsumed = false)
+                                            val startPos = down.position
+                                            val timeout = if (state.isEditMode) 140L else viewConfig.longPressTimeoutMillis
+                                            var releasedCleanly = false
+                                            var movedBeforeTimeout = false
+                                            var quickEditDrag = false
+                                            var upConsumedByChild = false
+
+                                            val timerResult = withTimeoutOrNull(timeout) {
+                                                while (true) {
+                                                    val ev = awaitPointerEvent()
+                                                    val ch = ev.changes.firstOrNull { it.id == down.id } ?: return@withTimeoutOrNull Unit
+                                                    if (!ch.pressed) {
+                                                        upConsumedByChild = ch.isConsumed
+                                                        releasedCleanly = true
+                                                        return@withTimeoutOrNull Unit
+                                                    }
+                                                    val dist = (ch.position - startPos).getDistance()
+                                                    if (state.isEditMode && dist > 16f) {
+                                                        quickEditDrag = true
+                                                        return@withTimeoutOrNull Unit
+                                                    } else if (!state.isEditMode && dist > viewConfig.touchSlop) {
+                                                        movedBeforeTimeout = true
+                                                        return@withTimeoutOrNull Unit
+                                                    }
+                                                }
+                                            }
+
+                                            if (releasedCleanly) {
+                                                if (!upConsumedByChild && !movedBeforeTimeout) {
+                                                    when (entry) {
+                                                        is DesktopItem.AppShortcut -> shortcutApp?.let(onLaunchApp)
+                                                        is DesktopItem.AppFolder -> onOpenFolder(entry.id)
+                                                        else -> Unit
+                                                    }
+                                                }
+                                                return@awaitEachGesture
+                                            }
+
+                                            if (movedBeforeTimeout) {
+                                                return@awaitEachGesture
+                                            }
+
+                                            // Long-press timeout expired (timerResult == null) or quickEditDrag in edit mode
+                                            if (timerResult == null || quickEditDrag) {
+                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                var dragStarted = false
+                                                if (quickEditDrag) {
+                                                    dragStarted = true
+                                                    onStartDragDesktopItem(entry, shortcutApp, cellBounds.topLeft + startPos)
+                                                }
+                                                while (true) {
+                                                    val ev = awaitPointerEvent()
+                                                    val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                                                    if (!ch.pressed) {
+                                                        if (!dragStarted) {
+                                                            if (shortcutApp != null) {
+                                                                onLongPressApp(shortcutApp, entry.id)
+                                                            } else if (entry is DesktopItem.AppFolder) {
+                                                                onOpenFolder(entry.id)
+                                                            }
+                                                        }
+                                                        break
+                                                    }
+                                                    val dist = (ch.position - startPos).getDistance()
+                                                    if (!dragStarted && dist > 12f) {
+                                                        dragStarted = true
+                                                        val rootPos = cellBounds.topLeft + ch.position
+                                                        onStartDragDesktopItem(entry, shortcutApp, rootPos)
+                                                    }
+                                                    if (dragStarted) {
+                                                        ch.consume()
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
                                 } else {
                                     Modifier
                                 },
-                            )
-                            .pointerInput(state.isEditMode, entry.id) {
-                                if (state.isEditMode) {
-                                    var totalOffset = Offset.Zero
-                                    detectDragGestures(
-                                        onDragStart = {
-                                            draggingItemId = entry.id
-                                            totalOffset = Offset.Zero
-                                        },
-                                        onDrag = { change, dragAmount ->
-                                            change.consume()
-                                            totalOffset += dragAmount
-                                            val fingerInRoot = myBounds.center + totalOffset
-                                            val hit = itemBoundsMap.entries.firstOrNull { (id, rect) ->
-                                                id != entry.id && rect.contains(fingerInRoot)
-                                            }?.key
-                                            hoverTargetId = hit
-                                        },
-                                        onDragEnd = {
-                                            val target = hoverTargetId
-                                            if (target != null) {
-                                                onReorderOrMergeItems(entry.id, target, true)
-                                            }
-                                            draggingItemId = null
-                                            hoverTargetId = null
-                                        },
-                                        onDragCancel = {
-                                            draggingItemId = null
-                                            hoverTargetId = null
-                                        },
-                                    )
-                                }
-                            },
+                            ),
                         contentAlignment = Alignment.Center,
                     ) {
                         when (entry) {
                             is DesktopItem.AppShortcut -> {
                                 val app = appMap["${entry.packageName}/${entry.activityName}"]
-                                if (app != null) {
+                                if (app != null && !isBeingDragged) {
+                                    val isNew = app.packageName !in settings.seenPackages &&
+                                        app.firstInstallTime > 0L &&
+                                        (System.currentTimeMillis() - app.firstInstallTime) < 48L * 3600L * 1000L
                                     Box {
                                         AppIconTile(
                                             app = app,
@@ -688,7 +1021,9 @@ private fun DesktopPageContent(
                                             frameStyle = settings.iconFrame,
                                             showLabel = settings.showDesktopLabels,
                                             showNotificationDot = settings.showNotificationDots,
+                                            badgeStyle = settings.notificationBadgeStyle,
                                             unreadCount = state.unreadBadgeCounts[app.packageName] ?: 0,
+                                            isNewInstall = isNew,
                                             isLocked = app.packageName in settings.lockedPackages,
                                             labelSizeSp = settings.labelSizeSp,
                                             labelColor = resolvedLabelColor,
@@ -696,6 +1031,7 @@ private fun DesktopPageContent(
                                             customLabel = entry.customLabel,
                                             onClick = { onLaunchApp(app) },
                                             onLongClick = { onLongPressApp(app, entry.id) },
+                                            clickableEnabled = false,
                                         )
                                         if (state.isEditMode) {
                                             IconButton(
@@ -719,20 +1055,23 @@ private fun DesktopPageContent(
                             }
 
                             is DesktopItem.AppFolder -> {
-                                val folderApps = entry.appComponentKeys.mapNotNull { appMap[it] }
-                                DesktopFolderTile(
-                                    folder = entry,
-                                    folderApps = folderApps,
-                                    iconSize = settings.iconSizeDp.dp,
-                                    folderStyle = settings.folderStyle,
-                                    showLabel = settings.showDesktopLabels,
-                                    labelSizeSp = settings.labelSizeSp,
-                                    labelColor = resolvedLabelColor,
-                                    isEditMode = state.isEditMode,
-                                    loadIcon = loadIcon,
-                                    onClick = { onOpenFolder(entry.id) },
-                                    onRemove = { onRemoveItem(entry.id) },
-                                )
+                                if (!isBeingDragged) {
+                                    val folderApps = entry.appComponentKeys.mapNotNull { appMap[it] }
+                                    DesktopFolderTile(
+                                        folder = entry,
+                                        folderApps = folderApps,
+                                        iconSize = settings.iconSizeDp.dp,
+                                        folderStyle = settings.folderStyle,
+                                        showLabel = settings.showDesktopLabels,
+                                        labelSizeSp = settings.labelSizeSp,
+                                        labelColor = resolvedLabelColor,
+                                        isEditMode = state.isEditMode,
+                                        loadIcon = loadIcon,
+                                        onClick = { onOpenFolder(entry.id) },
+                                        onRemove = { onRemoveItem(entry.id) },
+                                        clickableEnabled = false,
+                                    )
+                                }
                             }
 
                             else -> Unit
@@ -745,7 +1084,103 @@ private fun DesktopPageContent(
 }
 
 @Composable
-private fun DesktopFolderTile(
+private fun FirstRunSetupCard(
+    isDefaultLauncher: Boolean,
+    notificationsGranted: Boolean,
+    onSetDefault: () -> Unit,
+    onEnableNotifications: () -> Unit,
+    onOpenThemes: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val tokens = LocalAliumTokens.current
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(22.dp))
+            .background(tokens.glassSurface)
+            .border(1.dp, tokens.accentPrimary.copy(alpha = 0.4f), RoundedCornerShape(22.dp))
+            .padding(14.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "Welcome to Alium Nova 2.0.1",
+                style = MaterialTheme.typography.titleMedium,
+                color = tokens.accentPrimary,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(onClick = onDismiss, contentPadding = PaddingValues(horizontal = 8.dp)) {
+                Text("Got it")
+            }
+        }
+        Spacer(modifier = Modifier.height(6.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            SetupStepChip(
+                label = if (isDefaultLauncher) "Default Set" else "1. Default Home",
+                done = isDefaultLauncher,
+                onClick = onSetDefault,
+                modifier = Modifier.weight(1f),
+            )
+            SetupStepChip(
+                label = if (notificationsGranted) "Badges On" else "2. Badges",
+                done = notificationsGranted,
+                onClick = onEnableNotifications,
+                modifier = Modifier.weight(1f),
+            )
+            SetupStepChip(
+                label = "3. Themes",
+                done = false,
+                onClick = onOpenThemes,
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
+}
+
+@Composable
+private fun SetupStepChip(
+    label: String,
+    done: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val tokens = LocalAliumTokens.current
+    Row(
+        modifier = modifier
+            .heightIn(min = 40.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(
+                if (done) tokens.accentPrimary.copy(alpha = 0.22f)
+                else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (done) {
+            Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = tokens.accentPrimary, modifier = Modifier.size(14.dp))
+            Spacer(modifier = Modifier.width(4.dp))
+        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+        )
+    }
+}
+
+@Composable
+fun DesktopFolderTile(
     folder: DesktopItem.AppFolder,
     folderApps: List<InstalledAppInfo>,
     iconSize: androidx.compose.ui.unit.Dp,
@@ -757,6 +1192,7 @@ private fun DesktopFolderTile(
     loadIcon: suspend (String, String) -> ImageBitmap?,
     onClick: () -> Unit,
     onRemove: () -> Unit,
+    clickableEnabled: Boolean = true,
 ) {
     val tokens = LocalAliumTokens.current
     val folderBg = when (folderStyle) {
@@ -770,7 +1206,7 @@ private fun DesktopFolderTile(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
             .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick)
+            .then(if (clickableEnabled) Modifier.clickable(onClick = onClick) else Modifier)
             .padding(4.dp),
     ) {
         Box {
@@ -860,22 +1296,34 @@ private fun DesktopFolderTile(
 private fun LauncherDockBar(
     dockApps: List<InstalledAppInfo>,
     dockStyle: DockStyle,
+    dockSlotCount: Int,
+    dockPagesCount: Int,
     showLabels: Boolean,
     shapeStyle: IconShapeStyle,
     frameStyle: IconFrameStyle,
     showNotificationDots: Boolean,
+    badgeStyle: NotificationBadgeStyle,
     unreadCounts: Map<String, Int>,
     lockedPackages: Set<String>,
     labelSizeSp: Int,
     labelColor: Color,
+    dropTargets: LauncherDropTargets,
+    isDragging: Boolean,
     loadIcon: suspend (String, String) -> ImageBitmap?,
     onLaunchApp: (InstalledAppInfo) -> Unit,
     onLongPressApp: (InstalledAppInfo) -> Unit,
+    onDockSwipeUp: (InstalledAppInfo) -> Unit,
     onOpenDrawer: () -> Unit,
     onEditDock: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val tokens = LocalAliumTokens.current
+    val dockPages = remember(dockApps, dockSlotCount, dockPagesCount) {
+        val chunked = dockApps.chunked(dockSlotCount.coerceIn(4, 5))
+        List(dockPagesCount.coerceIn(1, 3)) { idx -> chunked.getOrNull(idx).orEmpty() }
+    }
+    val dockPagerState = rememberPagerState(pageCount = { dockPages.size })
+
     val dockModifier = when (dockStyle) {
         DockStyle.GLASS_PILL -> Modifier
             .clip(RoundedCornerShape(28.dp))
@@ -895,82 +1343,157 @@ private fun LauncherDockBar(
             )
     }
 
-    Row(
+    Column(
         modifier = modifier
             .fillMaxWidth()
+            .onGloballyPositioned { coords ->
+                dropTargets.dockAreaBounds = coords.boundsInRoot()
+            }
             .then(dockModifier)
+            .then(
+                if (isDragging) {
+                    Modifier.border(1.5.dp, tokens.accentPrimary.copy(alpha = 0.65f), RoundedCornerShape(28.dp))
+                } else {
+                    Modifier
+                },
+            )
             .combinedClickable(
                 onClick = {},
                 onLongClick = onEditDock,
             )
             .padding(horizontal = 10.dp, vertical = 8.dp)
             .testTag("launcher_dock"),
-        horizontalArrangement = Arrangement.SpaceEvenly,
-        verticalAlignment = Alignment.CenterVertically,
     ) {
-        dockApps.forEach { app ->
-            AppIconTile(
-                app = app,
-                iconSize = 48.dp,
-                shapeStyle = shapeStyle,
-                frameStyle = frameStyle,
-                showLabel = showLabels,
-                showNotificationDot = showNotificationDots,
-                unreadCount = unreadCounts[app.packageName] ?: 0,
-                isLocked = app.packageName in lockedPackages,
-                labelSizeSp = labelSizeSp,
-                labelColor = labelColor,
-                loadIcon = loadIcon,
-                onClick = { onLaunchApp(app) },
-                onLongClick = { onLongPressApp(app) },
-                modifier = Modifier.weight(1f),
-            )
-        }
-
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier
-                .weight(1f)
-                .clip(RoundedCornerShape(16.dp))
-                .clickable(onClick = onOpenDrawer)
-                .padding(vertical = 4.dp)
-                .testTag("dock_drawer_button"),
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .clip(iconShapeFor(shapeStyle))
-                    .background(tokens.accentPrimary.copy(alpha = 0.22f))
-                    .border(1.dp, tokens.accentPrimary.copy(alpha = 0.55f), iconShapeFor(shapeStyle)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Apps,
-                    contentDescription = "All Apps Drawer",
-                    tint = tokens.accentPrimary,
-                    modifier = Modifier.size(26.dp),
-                )
+            HorizontalPager(
+                state = dockPagerState,
+                userScrollEnabled = dockPages.size > 1 && !isDragging,
+                modifier = Modifier.weight(dockSlotCount.toFloat()),
+            ) { dPage ->
+                val pageApps = dockPages[dPage]
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    for (slot in 0 until dockSlotCount) {
+                        val app = pageApps.getOrNull(slot)
+                        val globalSlotIdx = dPage * dockSlotCount + slot
+                        var slotSwipeY by remember(globalSlotIdx) { mutableFloatStateOf(0f) }
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .onGloballyPositioned { coords ->
+                                    dropTargets.dockSlotBounds[globalSlotIdx] = coords.boundsInRoot()
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (app != null) {
+                                AppIconTile(
+                                    app = app,
+                                    iconSize = 48.dp,
+                                    shapeStyle = shapeStyle,
+                                    frameStyle = frameStyle,
+                                    showLabel = showLabels,
+                                    showNotificationDot = showNotificationDots,
+                                    badgeStyle = badgeStyle,
+                                    unreadCount = unreadCounts[app.packageName] ?: 0,
+                                    isLocked = app.packageName in lockedPackages,
+                                    labelSizeSp = labelSizeSp,
+                                    labelColor = labelColor,
+                                    loadIcon = loadIcon,
+                                    onClick = { onLaunchApp(app) },
+                                    onLongClick = { onLongPressApp(app) },
+                                    modifier = Modifier.pointerInput(app.componentKey) {
+                                        detectVerticalDragGestures(
+                                            onDragStart = { slotSwipeY = 0f },
+                                            onVerticalDrag = { _, dy -> slotSwipeY += dy },
+                                            onDragEnd = {
+                                                if (slotSwipeY < -55f) {
+                                                    onDockSwipeUp(app)
+                                                }
+                                                slotSwipeY = 0f
+                                            },
+                                        )
+                                    },
+                                )
+                            } else {
+                                Spacer(modifier = Modifier.size(48.dp))
+                            }
+                        }
+                    }
+                }
             }
-            if (showLabels) {
-                val clampedSp = labelSizeSp.coerceIn(10, 16)
-                Spacer(modifier = Modifier.height(5.dp))
-                Text(
-                    text = "Apps",
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontSize = clampedSp.sp,
-                        lineHeight = (clampedSp + 4).sp,
-                        fontWeight = FontWeight.Medium,
-                        shadow = Shadow(
-                            color = tokens.iconLabelShadow,
-                            offset = Offset(0f, 1.5f),
-                            blurRadius = 4f,
+
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(16.dp))
+                    .clickable(onClick = onOpenDrawer)
+                    .padding(vertical = 4.dp)
+                    .testTag("dock_drawer_button"),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(iconShapeFor(shapeStyle))
+                        .background(tokens.accentPrimary.copy(alpha = 0.22f))
+                        .border(1.dp, tokens.accentPrimary.copy(alpha = 0.55f), iconShapeFor(shapeStyle)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Apps,
+                        contentDescription = "All Apps Drawer",
+                        tint = tokens.accentPrimary,
+                        modifier = Modifier.size(26.dp),
+                    )
+                }
+                if (showLabels) {
+                    val clampedSp = labelSizeSp.coerceIn(10, 16)
+                    Spacer(modifier = Modifier.height(5.dp))
+                    Text(
+                        text = "Apps",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = clampedSp.sp,
+                            lineHeight = (clampedSp + 4).sp,
+                            fontWeight = FontWeight.Medium,
+                            shadow = Shadow(
+                                color = tokens.iconLabelShadow,
+                                offset = Offset(0f, 1.5f),
+                                blurRadius = 4f,
+                            ),
                         ),
-                    ),
-                    color = labelColor,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center,
-                )
+                        color = labelColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+            }
+        }
+        if (dockPages.size > 1) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp),
+                horizontalArrangement = Arrangement.Center,
+            ) {
+                for (i in dockPages.indices) {
+                    Box(
+                        modifier = Modifier
+                            .padding(horizontal = 3.dp)
+                            .size(width = if (i == dockPagerState.currentPage) 12.dp else 5.dp, height = 4.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (i == dockPagerState.currentPage) tokens.accentPrimary
+                                else Color.White.copy(alpha = 0.35f),
+                            ),
+                    )
+                }
             }
         }
     }
@@ -989,13 +1512,17 @@ private fun MinusOneUtilityPage(
     onOpenSystemSettings: (String) -> Unit,
     onOpenClock: () -> Unit,
     onOpenUrl: (String) -> Unit,
+    onUpdateHubNote: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val tokens = LocalAliumTokens.current
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var noteDraft by remember(state.settings.quickHubNote) { mutableStateOf(state.settings.quickHubNote) }
+
     Column(
         modifier = modifier
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Row(
@@ -1006,26 +1533,30 @@ private fun MinusOneUtilityPage(
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = "Alium Nova Hub",
-                    style = MaterialTheme.typography.headlineMedium,
+                    style = MaterialTheme.typography.titleLarge.copy(
+                        fontSize = 22.sp,
+                        lineHeight = 28.sp,
+                        fontWeight = FontWeight.Bold,
+                    ),
                     color = Color.White,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     text = "Weather, headlines, storage & quick controls",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = Color.White.copy(alpha = 0.78f),
-                    maxLines = 1,
+                    color = Color.White.copy(alpha = 0.80f),
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            Spacer(modifier = Modifier.width(12.dp))
+            Spacer(modifier = Modifier.width(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 IconButton(
                     onClick = onOpenControlCenter,
                     modifier = Modifier
-                        .size(48.dp)
+                        .size(44.dp)
                         .clip(CircleShape)
                         .background(tokens.glassSurface)
                         .border(1.dp, tokens.glassBorder, CircleShape),
@@ -1035,7 +1566,7 @@ private fun MinusOneUtilityPage(
                 IconButton(
                     onClick = { onNavigate(LauncherDestination.SETTINGS) },
                     modifier = Modifier
-                        .size(48.dp)
+                        .size(44.dp)
                         .clip(CircleShape)
                         .background(tokens.glassSurface)
                         .border(1.dp, tokens.glassBorder, CircleShape),
@@ -1052,6 +1583,85 @@ private fun MinusOneUtilityPage(
             onClockClick = onOpenClock,
             onRefreshWeather = onRefreshWeatherAndNews,
         )
+
+        // Live Notification Digest Card
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(22.dp))
+                .background(tokens.glassSurface)
+                .border(1.dp, tokens.glassBorder, RoundedCornerShape(22.dp))
+                .padding(16.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.NotificationsActive, contentDescription = null, tint = tokens.accentPrimary)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "Notification Digest",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f),
+                )
+                if (!state.notificationAccessGranted) {
+                    TextButton(
+                        onClick = { AliumNotificationListenerService.openNotificationListenerSettings(context) },
+                        contentPadding = PaddingValues(horizontal = 8.dp),
+                    ) {
+                        Text("Enable")
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+            if (!state.notificationAccessGranted) {
+                Text(
+                    text = "Allow Notification Access for live unread counts (up to 99+) and message previews here.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else if (state.notificationDigest.isEmpty()) {
+                Text(
+                    text = "All caught up! No unread notifications.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                state.notificationDigest.take(4).forEach { item ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = item.title,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = item.text,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = if (item.count > 99) "99+" else item.count.toString(),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = tokens.accentPrimary,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(tokens.accentPrimary.copy(alpha = 0.16f))
+                                .padding(horizontal = 8.dp, vertical = 3.dp),
+                        )
+                    }
+                }
+            }
+        }
 
         DeviceStatsWidget(
             telemetry = state.telemetry,
@@ -1095,6 +1705,41 @@ private fun MinusOneUtilityPage(
             )
         }
 
+        // Quick Hub Notes Card
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(22.dp))
+                .background(tokens.glassSurface)
+                .border(1.dp, tokens.glassBorder, RoundedCornerShape(22.dp))
+                .padding(16.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.EditNote, contentDescription = null, tint = tokens.accentPrimary)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "Quick Notes",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f),
+                )
+                if (noteDraft != state.settings.quickHubNote) {
+                    TextButton(onClick = { onUpdateHubNote(noteDraft) }) {
+                        Text("Save")
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+            OutlinedTextField(
+                value = noteDraft,
+                onValueChange = { noteDraft = it },
+                placeholder = { Text("Jot down a quick reminder…") },
+                minLines = 2,
+                maxLines = 4,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+
         // Frequent Apps Card
         if (state.frequentApps.isNotEmpty()) {
             Column(
@@ -1123,6 +1768,7 @@ private fun MinusOneUtilityPage(
                             frameStyle = state.settings.iconFrame,
                             showLabel = true,
                             showNotificationDot = state.settings.showNotificationDots,
+                            badgeStyle = state.settings.notificationBadgeStyle,
                             unreadCount = state.unreadBadgeCounts[app.packageName] ?: 0,
                             isLocked = app.packageName in state.settings.lockedPackages,
                             loadIcon = loadIcon,

@@ -4,6 +4,8 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -47,6 +49,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -55,10 +58,22 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.model.DrawerLayoutMode
 import com.example.model.InstalledAppInfo
@@ -69,6 +84,7 @@ import com.example.ui.theme.LocalAliumTokens
 import com.example.viewmodel.LauncherDestination
 import com.example.viewmodel.LauncherUiState
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 @Composable
 fun AppDrawerScreen(
@@ -77,6 +93,7 @@ fun AppDrawerScreen(
     onBack: () -> Unit,
     onLaunchApp: (InstalledAppInfo) -> Unit,
     onLongPressApp: (InstalledAppInfo) -> Unit,
+    onStartDragFromDrawer: (InstalledAppInfo, Offset) -> Unit,
     onNavigate: (LauncherDestination) -> Unit,
     onSelectLayoutMode: (DrawerLayoutMode) -> Unit,
 ) {
@@ -86,17 +103,25 @@ fun AppDrawerScreen(
     val tokens = LocalAliumTokens.current
     var searchQuery by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf<SmartCategory?>(null) }
+    val searchFocusRequester = remember { FocusRequester() }
+
+    LaunchedEffect(settings.autoOpenDrawerSearch) {
+        if (settings.autoOpenDrawerSearch) {
+            try {
+                searchFocusRequester.requestFocus()
+            } catch (_: Exception) {
+            }
+        }
+    }
 
     BackHandler(enabled = selectedCategory != null) {
         selectedCategory = null
     }
 
     val filteredApps = remember(state.visibleApps, searchQuery) {
-        if (searchQuery.isBlank()) state.visibleApps
-        else state.visibleApps.filter {
-            it.label.contains(searchQuery.trim(), ignoreCase = true) ||
-                it.packageName.contains(searchQuery.trim(), ignoreCase = true)
-        }
+        val trimmed = searchQuery.trim()
+        if (trimmed.isBlank()) state.visibleApps
+        else state.visibleApps.filter { matchesFuzzyAppQuery(it, trimmed) }
     }
 
     val drawerBgColor = MaterialTheme.colorScheme.background.copy(
@@ -130,7 +155,7 @@ fun AppDrawerScreen(
                 onValueChange = { searchQuery = it },
                 placeholder = {
                     Text(
-                        text = "Search apps…",
+                        text = "Search apps or initials (e.g. wa)…",
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -155,6 +180,7 @@ fun AppDrawerScreen(
                 ),
                 modifier = Modifier
                     .weight(1f)
+                    .focusRequester(searchFocusRequester)
                     .testTag("drawer_search_input"),
             )
             Spacer(modifier = Modifier.width(4.dp))
@@ -207,7 +233,7 @@ fun AppDrawerScreen(
         ) {
             Spacer(modifier = Modifier.height(8.dp))
             Text(
-                text = "Frequent",
+                text = "Frequent (hold & drag to Home)",
                 style = MaterialTheme.typography.labelMedium,
                 color = tokens.accentPrimary,
                 modifier = Modifier.padding(horizontal = 4.dp),
@@ -218,19 +244,14 @@ fun AppDrawerScreen(
                 contentPadding = PaddingValues(horizontal = 4.dp),
             ) {
                 items(state.frequentApps, key = { "freq_${it.componentKey}" }) { app ->
-                    AppIconTile(
+                    DrawerDraggableAppTile(
                         app = app,
                         iconSize = 48.dp,
-                        shapeStyle = settings.iconShape,
-                        frameStyle = settings.iconFrame,
-                        showLabel = true,
-                        showNotificationDot = settings.showNotificationDots,
-                        unreadCount = state.unreadBadgeCounts[app.packageName] ?: 0,
-                        isLocked = app.packageName in settings.lockedPackages,
-                        labelSizeSp = settings.labelSizeSp,
+                        state = state,
                         loadIcon = loadIcon,
-                        onClick = { onLaunchApp(app) },
-                        onLongClick = { onLongPressApp(app) },
+                        onLaunchApp = onLaunchApp,
+                        onLongPressApp = onLongPressApp,
+                        onStartDragFromDrawer = onStartDragFromDrawer,
                         labelColor = MaterialTheme.colorScheme.onBackground,
                         modifier = Modifier.width(68.dp),
                     )
@@ -247,6 +268,7 @@ fun AppDrawerScreen(
                 loadIcon = loadIcon,
                 onLaunchApp = onLaunchApp,
                 onLongPressApp = onLongPressApp,
+                onStartDragFromDrawer = onStartDragFromDrawer,
                 modifier = Modifier.weight(1f),
             )
         } else {
@@ -259,6 +281,7 @@ fun AppDrawerScreen(
                         loadIcon = loadIcon,
                         onLaunchApp = onLaunchApp,
                         onLongPressApp = onLongPressApp,
+                        onStartDragFromDrawer = onStartDragFromDrawer,
                         modifier = Modifier.weight(1f),
                     )
                 }
@@ -271,6 +294,7 @@ fun AppDrawerScreen(
                         loadIcon = loadIcon,
                         onLaunchApp = onLaunchApp,
                         onLongPressApp = onLongPressApp,
+                        onStartDragFromDrawer = onStartDragFromDrawer,
                         modifier = Modifier.weight(1f),
                     )
                 }
@@ -284,11 +308,119 @@ fun AppDrawerScreen(
                         loadIcon = loadIcon,
                         onLaunchApp = onLaunchApp,
                         onLongPressApp = onLongPressApp,
+                        onStartDragFromDrawer = onStartDragFromDrawer,
                         modifier = Modifier.weight(1f),
                     )
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun DrawerDraggableAppTile(
+    app: InstalledAppInfo,
+    iconSize: Dp,
+    state: LauncherUiState,
+    loadIcon: suspend (String, String) -> ImageBitmap?,
+    onLaunchApp: (InstalledAppInfo) -> Unit,
+    onLongPressApp: (InstalledAppInfo) -> Unit,
+    onStartDragFromDrawer: (InstalledAppInfo, Offset) -> Unit,
+    labelColor: Color,
+    modifier: Modifier = Modifier,
+) {
+    val settings = state.settings
+    val haptic = LocalHapticFeedback.current
+    val viewConfig = LocalViewConfiguration.current
+    var tileBounds by remember(app.componentKey) { mutableStateOf(Rect.Zero) }
+    val isNew = remember(app.packageName, settings.seenPackages, app.firstInstallTime) {
+        app.packageName !in settings.seenPackages &&
+            app.firstInstallTime > 0L &&
+            (System.currentTimeMillis() - app.firstInstallTime) < 48L * 3600L * 1000L
+    }
+
+    Box(
+        modifier = modifier
+            .onGloballyPositioned { coords ->
+                tileBounds = coords.boundsInRoot()
+            }
+            .pointerInput(app.componentKey) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val startPos = down.position
+                    var releasedCleanly = false
+                    var movedBeforeTimeout = false
+
+                    val timerResult = withTimeoutOrNull(viewConfig.longPressTimeoutMillis) {
+                        while (true) {
+                            val ev = awaitPointerEvent()
+                            val ch = ev.changes.firstOrNull { it.id == down.id } ?: return@withTimeoutOrNull Unit
+                            if (!ch.pressed) {
+                                releasedCleanly = true
+                                return@withTimeoutOrNull Unit
+                            }
+                            if ((ch.position - startPos).getDistance() > viewConfig.touchSlop) {
+                                movedBeforeTimeout = true
+                                return@withTimeoutOrNull Unit
+                            }
+                        }
+                    }
+
+                    if (releasedCleanly) {
+                        if (!movedBeforeTimeout) {
+                            onLaunchApp(app)
+                        }
+                        return@awaitEachGesture
+                    }
+
+                    if (movedBeforeTimeout) {
+                        return@awaitEachGesture
+                    }
+
+                    if (timerResult == null) {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        var dragStarted = false
+                        while (true) {
+                            val ev = awaitPointerEvent()
+                            val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!ch.pressed) {
+                                if (!dragStarted) {
+                                    onLongPressApp(app)
+                                }
+                                break
+                            }
+                            if (!dragStarted && (ch.position - startPos).getDistance() > 12f) {
+                                dragStarted = true
+                                val rootPos = tileBounds.topLeft + ch.position
+                                onStartDragFromDrawer(app, rootPos)
+                                ch.consume()
+                                break
+                            }
+                        }
+                    }
+                }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        AppIconTile(
+            app = app,
+            iconSize = iconSize,
+            shapeStyle = settings.iconShape,
+            frameStyle = settings.iconFrame,
+            showLabel = true,
+            showNotificationDot = settings.showNotificationDots,
+            badgeStyle = settings.notificationBadgeStyle,
+            unreadCount = state.unreadBadgeCounts[app.packageName] ?: 0,
+            isNewInstall = isNew,
+            isLocked = app.packageName in settings.lockedPackages,
+            labelSizeSp = settings.labelSizeSp,
+            loadIcon = loadIcon,
+            onClick = { onLaunchApp(app) },
+            onLongClick = { onLongPressApp(app) },
+            labelColor = labelColor,
+            clickableEnabled = false,
+            modifier = Modifier.fillMaxWidth(),
+        )
     }
 }
 
@@ -300,6 +432,7 @@ private fun VerticalAppGrid(
     loadIcon: suspend (String, String) -> ImageBitmap?,
     onLaunchApp: (InstalledAppInfo) -> Unit,
     onLongPressApp: (InstalledAppInfo) -> Unit,
+    onStartDragFromDrawer: (InstalledAppInfo, Offset) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     if (apps.isEmpty()) {
@@ -320,19 +453,14 @@ private fun VerticalAppGrid(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         items(apps, key = { it.componentKey }) { app ->
-            AppIconTile(
+            DrawerDraggableAppTile(
                 app = app,
                 iconSize = state.settings.iconSizeDp.dp,
-                shapeStyle = state.settings.iconShape,
-                frameStyle = state.settings.iconFrame,
-                showLabel = true,
-                showNotificationDot = state.settings.showNotificationDots,
-                unreadCount = state.unreadBadgeCounts[app.packageName] ?: 0,
-                isLocked = app.packageName in state.settings.lockedPackages,
-                labelSizeSp = state.settings.labelSizeSp,
+                state = state,
                 loadIcon = loadIcon,
-                onClick = { onLaunchApp(app) },
-                onLongClick = { onLongPressApp(app) },
+                onLaunchApp = onLaunchApp,
+                onLongPressApp = onLongPressApp,
+                onStartDragFromDrawer = onStartDragFromDrawer,
                 labelColor = MaterialTheme.colorScheme.onBackground,
             )
         }
@@ -347,6 +475,7 @@ private fun VerticalAppGridWithFastScroller(
     loadIcon: suspend (String, String) -> ImageBitmap?,
     onLaunchApp: (InstalledAppInfo) -> Unit,
     onLongPressApp: (InstalledAppInfo) -> Unit,
+    onStartDragFromDrawer: (InstalledAppInfo, Offset) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val gridState = rememberLazyGridState()
@@ -366,19 +495,14 @@ private fun VerticalAppGridWithFastScroller(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             items(apps, key = { it.componentKey }) { app ->
-                AppIconTile(
+                DrawerDraggableAppTile(
                     app = app,
                     iconSize = state.settings.iconSizeDp.dp,
-                    shapeStyle = state.settings.iconShape,
-                    frameStyle = state.settings.iconFrame,
-                    showLabel = true,
-                    showNotificationDot = state.settings.showNotificationDots,
-                    unreadCount = state.unreadBadgeCounts[app.packageName] ?: 0,
-                    isLocked = app.packageName in state.settings.lockedPackages,
-                    labelSizeSp = state.settings.labelSizeSp,
+                    state = state,
                     loadIcon = loadIcon,
-                    onClick = { onLaunchApp(app) },
-                    onLongClick = { onLongPressApp(app) },
+                    onLaunchApp = onLaunchApp,
+                    onLongPressApp = onLongPressApp,
+                    onStartDragFromDrawer = onStartDragFromDrawer,
                     labelColor = MaterialTheme.colorScheme.onBackground,
                 )
             }
@@ -421,6 +545,7 @@ private fun Paged3DAppDrawer(
     loadIcon: suspend (String, String) -> ImageBitmap?,
     onLaunchApp: (InstalledAppInfo) -> Unit,
     onLongPressApp: (InstalledAppInfo) -> Unit,
+    onStartDragFromDrawer: (InstalledAppInfo, Offset) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val pageSize = columns.coerceIn(4, 5) * 4
@@ -444,19 +569,14 @@ private fun Paged3DAppDrawer(
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 items(pageApps, key = { it.componentKey }) { app ->
-                    AppIconTile(
+                    DrawerDraggableAppTile(
                         app = app,
                         iconSize = state.settings.iconSizeDp.dp,
-                        shapeStyle = state.settings.iconShape,
-                        frameStyle = state.settings.iconFrame,
-                        showLabel = true,
-                        showNotificationDot = state.settings.showNotificationDots,
-                        unreadCount = state.unreadBadgeCounts[app.packageName] ?: 0,
-                        isLocked = app.packageName in state.settings.lockedPackages,
-                        labelSizeSp = state.settings.labelSizeSp,
+                        state = state,
                         loadIcon = loadIcon,
-                        onClick = { onLaunchApp(app) },
-                        onLongClick = { onLongPressApp(app) },
+                        onLaunchApp = onLaunchApp,
+                        onLongPressApp = onLongPressApp,
+                        onStartDragFromDrawer = onStartDragFromDrawer,
                         labelColor = MaterialTheme.colorScheme.onBackground,
                     )
                 }
@@ -493,6 +613,7 @@ private fun SmartFoldersDrawerContent(
     loadIcon: suspend (String, String) -> ImageBitmap?,
     onLaunchApp: (InstalledAppInfo) -> Unit,
     onLongPressApp: (InstalledAppInfo) -> Unit,
+    onStartDragFromDrawer: (InstalledAppInfo, Offset) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val tokens = LocalAliumTokens.current
@@ -528,6 +649,7 @@ private fun SmartFoldersDrawerContent(
                 loadIcon = loadIcon,
                 onLaunchApp = onLaunchApp,
                 onLongPressApp = onLongPressApp,
+                onStartDragFromDrawer = onStartDragFromDrawer,
                 modifier = Modifier.weight(1f),
             )
         }
@@ -594,19 +716,14 @@ private fun SmartFoldersDrawerContent(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         apps.take(4).forEach { app ->
-                            AppIconTile(
+                            DrawerDraggableAppTile(
                                 app = app,
                                 iconSize = 46.dp,
-                                shapeStyle = state.settings.iconShape,
-                                frameStyle = state.settings.iconFrame,
-                                showLabel = true,
-                                showNotificationDot = state.settings.showNotificationDots,
-                                unreadCount = state.unreadBadgeCounts[app.packageName] ?: 0,
-                                isLocked = app.packageName in state.settings.lockedPackages,
-                                labelSizeSp = state.settings.labelSizeSp,
+                                state = state,
                                 loadIcon = loadIcon,
-                                onClick = { onLaunchApp(app) },
-                                onLongClick = { onLongPressApp(app) },
+                                onLaunchApp = onLaunchApp,
+                                onLongPressApp = onLongPressApp,
+                                onStartDragFromDrawer = onStartDragFromDrawer,
                                 labelColor = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.weight(1f),
                             )
@@ -619,4 +736,32 @@ private fun SmartFoldersDrawerContent(
             }
         }
     }
+}
+
+fun matchesFuzzyAppQuery(app: InstalledAppInfo, rawQuery: String): Boolean {
+    val q = rawQuery.trim().lowercase()
+    if (q.isEmpty()) return true
+    val lowerLabel = app.label.lowercase()
+    if (lowerLabel.contains(q) || app.packageName.lowercase().contains(q)) return true
+
+    // Initials match (e.g. "ps" -> "Play Store", "yt" -> "YouTube")
+    val words = lowerLabel.split(' ', '-', '_').filter { it.isNotEmpty() }
+    val wordInitials = words.map { it.first() }.joinToString("")
+    if (wordInitials.startsWith(q)) return true
+
+    // CamelCase / uppercase initials (e.g. "wa" -> "WhatsApp")
+    val camelInitials = app.label.filter { it.isUpperCase() }.lowercase()
+    if (camelInitials.length >= 2 && camelInitials.startsWith(q)) return true
+
+    // In-order subsequence match for short queries (<= 4 chars)
+    if (q.length in 2..4) {
+        var qi = 0
+        for (ch in lowerLabel) {
+            if (ch == q[qi]) {
+                qi++
+                if (qi == q.length) return true
+            }
+        }
+    }
+    return false
 }

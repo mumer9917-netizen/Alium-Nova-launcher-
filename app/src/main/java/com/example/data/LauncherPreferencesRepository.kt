@@ -26,6 +26,7 @@ import com.example.model.LauncherFontStyle
 import com.example.model.LauncherSettings
 import com.example.model.LauncherThemePreset
 import com.example.model.LiveWallpaperEffect
+import com.example.model.NotificationBadgeStyle
 import com.example.model.TransitionEffect
 import com.example.model.VaultLockMode
 import kotlinx.coroutines.flow.Flow
@@ -46,6 +47,8 @@ class LauncherPreferencesRepository(private val context: Context) {
         val DIY_PRIMARY_HEX = longPreferencesKey("diy_primary_hex")
         val DIY_SECONDARY_HEX = longPreferencesKey("diy_secondary_hex")
         val DIY_IS_DARK = booleanPreferencesKey("diy_is_dark")
+        val DIY_CUSTOM_GRADIENT = booleanPreferencesKey("diy_custom_gradient")
+        val DIY_GRADIENT_STYLE = intPreferencesKey("diy_gradient_style")
         val WALLPAPER_ID = stringPreferencesKey("wallpaper_id")
         val CUSTOM_WALLPAPER_URI = stringPreferencesKey("custom_wallpaper_uri")
         val LIVE_WALLPAPER_EFFECT = stringPreferencesKey("live_wallpaper_effect")
@@ -67,14 +70,19 @@ class LauncherPreferencesRepository(private val context: Context) {
         val DRAWER_COLUMNS = intPreferencesKey("drawer_columns")
         val SHOW_FREQUENT_DRAWER = booleanPreferencesKey("show_frequent_drawer")
         val DRAWER_TRANSPARENCY = floatPreferencesKey("drawer_transparency")
+        val AUTO_OPEN_DRAWER_SEARCH = booleanPreferencesKey("auto_open_drawer_search")
         val DOCK_ENABLED = booleanPreferencesKey("dock_enabled")
         val DOCK_SLOT_COUNT = intPreferencesKey("dock_slot_count")
+        val DOCK_PAGES_COUNT = intPreferencesKey("dock_pages_count")
         val DOCK_STYLE = stringPreferencesKey("dock_style")
         val SHOW_DOCK_LABELS = booleanPreferencesKey("show_dock_labels")
+        val DOCK_SWIPE_UP_JSON = stringPreferencesKey("dock_swipe_up_json")
         val ICON_SHAPE = stringPreferencesKey("icon_shape")
         val ICON_FRAME = stringPreferencesKey("icon_frame")
         val ICON_PACK_PKG = stringPreferencesKey("icon_pack_pkg")
+        val PER_APP_CUSTOM_ICONS_JSON = stringPreferencesKey("per_app_custom_icons_json")
         val SHOW_NOTIFICATION_DOTS = booleanPreferencesKey("show_notification_dots")
+        val NOTIFICATION_BADGE_STYLE = stringPreferencesKey("notification_badge_style")
         val GESTURE_SWIPE_UP = stringPreferencesKey("gesture_swipe_up")
         val GESTURE_SWIPE_DOWN = stringPreferencesKey("gesture_swipe_down")
         val GESTURE_DOUBLE_TAP = stringPreferencesKey("gesture_double_tap")
@@ -89,6 +97,11 @@ class LauncherPreferencesRepository(private val context: Context) {
         val VAULT_PATTERN_HASH = stringPreferencesKey("vault_pattern_hash")
         val BIOMETRIC_VAULT = booleanPreferencesKey("biometric_vault")
         val DESKTOP_PAGE_COUNT = intPreferencesKey("desktop_page_count")
+        val INFINITE_DESKTOP_LOOP = booleanPreferencesKey("infinite_desktop_loop")
+        val DEFAULT_HOME_PAGE_INDEX = intPreferencesKey("default_home_page_index")
+        val ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
+        val QUICK_HUB_NOTE = stringPreferencesKey("quick_hub_note")
+        val SEEN_PACKAGES = stringSetPreferencesKey("seen_packages")
         val DESKTOP_ITEMS_JSON = stringPreferencesKey("desktop_items_json")
         val DOCK_APPS_JSON = stringPreferencesKey("dock_apps_json")
         val LAUNCH_COUNTS_JSON = stringPreferencesKey("launch_counts_json")
@@ -128,6 +141,8 @@ class LauncherPreferencesRepository(private val context: Context) {
             primaryColorHex = p[Keys.DIY_PRIMARY_HEX] ?: 0xFF38BDF8,
             secondaryColorHex = p[Keys.DIY_SECONDARY_HEX] ?: 0xFFA855F7,
             isDark = p[Keys.DIY_IS_DARK] ?: true,
+            useCustomGradientWallpaper = p[Keys.DIY_CUSTOM_GRADIENT] ?: false,
+            gradientStyleIndex = p[Keys.DIY_GRADIENT_STYLE] ?: 0,
         ),
         wallpaperId = p[Keys.WALLPAPER_ID] ?: "wall_nebula",
         customWallpaperUri = p[Keys.CUSTOM_WALLPAPER_URI],
@@ -150,14 +165,19 @@ class LauncherPreferencesRepository(private val context: Context) {
         drawerColumns = p[Keys.DRAWER_COLUMNS] ?: 4,
         showFrequentInDrawer = p[Keys.SHOW_FREQUENT_DRAWER] ?: true,
         drawerTransparency = p[Keys.DRAWER_TRANSPARENCY] ?: 0.88f,
+        autoOpenDrawerSearch = p[Keys.AUTO_OPEN_DRAWER_SEARCH] ?: false,
         dockEnabled = p[Keys.DOCK_ENABLED] ?: true,
         dockSlotCount = p[Keys.DOCK_SLOT_COUNT] ?: 5,
+        dockPagesCount = (p[Keys.DOCK_PAGES_COUNT] ?: 1).coerceIn(1, 3),
         dockStyle = enumOrDefault(p[Keys.DOCK_STYLE], DockStyle.GLASS_PILL),
         showDockLabels = p[Keys.SHOW_DOCK_LABELS] ?: false,
+        dockSwipeUpShortcuts = jsonToStringMap(p[Keys.DOCK_SWIPE_UP_JSON]),
         iconShape = enumOrDefault(p[Keys.ICON_SHAPE], IconShapeStyle.SQUIRCLE),
         iconFrame = enumOrDefault(p[Keys.ICON_FRAME], IconFrameStyle.GLASS_FRAME),
         selectedIconPackPackage = p[Keys.ICON_PACK_PKG],
+        perAppCustomIcons = jsonToStringMap(p[Keys.PER_APP_CUSTOM_ICONS_JSON]),
         showNotificationDots = p[Keys.SHOW_NOTIFICATION_DOTS] ?: true,
+        notificationBadgeStyle = enumOrDefault(p[Keys.NOTIFICATION_BADGE_STYLE], NotificationBadgeStyle.NUMERIC_PILL),
         swipeUpAction = enumOrDefault(p[Keys.GESTURE_SWIPE_UP], GestureAction.OPEN_DRAWER),
         swipeDownAction = enumOrDefault(p[Keys.GESTURE_SWIPE_DOWN], GestureAction.EXPAND_NOTIFICATIONS),
         doubleTapAction = enumOrDefault(p[Keys.GESTURE_DOUBLE_TAP], GestureAction.QUICK_SEARCH),
@@ -171,7 +191,12 @@ class LauncherPreferencesRepository(private val context: Context) {
         vaultPinHash = p[Keys.VAULT_PIN_HASH],
         vaultPatternHash = p[Keys.VAULT_PATTERN_HASH],
         biometricVaultEnabled = p[Keys.BIOMETRIC_VAULT] ?: true,
-        desktopPageCount = p[Keys.DESKTOP_PAGE_COUNT] ?: 2,
+        desktopPageCount = (p[Keys.DESKTOP_PAGE_COUNT] ?: 2).coerceIn(1, 6),
+        infiniteDesktopLoop = p[Keys.INFINITE_DESKTOP_LOOP] ?: false,
+        defaultHomePageIndex = (p[Keys.DEFAULT_HOME_PAGE_INDEX] ?: 0).coerceAtLeast(0),
+        onboardingCompleted = p[Keys.ONBOARDING_COMPLETED] ?: false,
+        quickHubNote = p[Keys.QUICK_HUB_NOTE] ?: "",
+        seenPackages = p[Keys.SEEN_PACKAGES] ?: emptySet(),
     )
 
     suspend fun updateSettings(transform: (LauncherSettings) -> LauncherSettings) {
@@ -190,6 +215,8 @@ class LauncherPreferencesRepository(private val context: Context) {
         p[Keys.DIY_PRIMARY_HEX] = updated.diyTheme.primaryColorHex
         p[Keys.DIY_SECONDARY_HEX] = updated.diyTheme.secondaryColorHex
         p[Keys.DIY_IS_DARK] = updated.diyTheme.isDark
+        p[Keys.DIY_CUSTOM_GRADIENT] = updated.diyTheme.useCustomGradientWallpaper
+        p[Keys.DIY_GRADIENT_STYLE] = updated.diyTheme.gradientStyleIndex
         p[Keys.WALLPAPER_ID] = updated.wallpaperId
         if (updated.customWallpaperUri != null) {
             p[Keys.CUSTOM_WALLPAPER_URI] = updated.customWallpaperUri
@@ -215,10 +242,13 @@ class LauncherPreferencesRepository(private val context: Context) {
         p[Keys.DRAWER_COLUMNS] = updated.drawerColumns
         p[Keys.SHOW_FREQUENT_DRAWER] = updated.showFrequentInDrawer
         p[Keys.DRAWER_TRANSPARENCY] = updated.drawerTransparency
+        p[Keys.AUTO_OPEN_DRAWER_SEARCH] = updated.autoOpenDrawerSearch
         p[Keys.DOCK_ENABLED] = updated.dockEnabled
         p[Keys.DOCK_SLOT_COUNT] = updated.dockSlotCount
+        p[Keys.DOCK_PAGES_COUNT] = updated.dockPagesCount
         p[Keys.DOCK_STYLE] = updated.dockStyle.name
         p[Keys.SHOW_DOCK_LABELS] = updated.showDockLabels
+        p[Keys.DOCK_SWIPE_UP_JSON] = stringMapToJson(updated.dockSwipeUpShortcuts)
         p[Keys.ICON_SHAPE] = updated.iconShape.name
         p[Keys.ICON_FRAME] = updated.iconFrame.name
         if (updated.selectedIconPackPackage != null) {
@@ -226,7 +256,9 @@ class LauncherPreferencesRepository(private val context: Context) {
         } else {
             p.remove(Keys.ICON_PACK_PKG)
         }
+        p[Keys.PER_APP_CUSTOM_ICONS_JSON] = stringMapToJson(updated.perAppCustomIcons)
         p[Keys.SHOW_NOTIFICATION_DOTS] = updated.showNotificationDots
+        p[Keys.NOTIFICATION_BADGE_STYLE] = updated.notificationBadgeStyle.name
         p[Keys.GESTURE_SWIPE_UP] = updated.swipeUpAction.name
         p[Keys.GESTURE_SWIPE_DOWN] = updated.swipeDownAction.name
         p[Keys.GESTURE_DOUBLE_TAP] = updated.doubleTapAction.name
@@ -249,6 +281,11 @@ class LauncherPreferencesRepository(private val context: Context) {
         }
         p[Keys.BIOMETRIC_VAULT] = updated.biometricVaultEnabled
         p[Keys.DESKTOP_PAGE_COUNT] = updated.desktopPageCount
+        p[Keys.INFINITE_DESKTOP_LOOP] = updated.infiniteDesktopLoop
+        p[Keys.DEFAULT_HOME_PAGE_INDEX] = updated.defaultHomePageIndex
+        p[Keys.ONBOARDING_COMPLETED] = updated.onboardingCompleted
+        p[Keys.QUICK_HUB_NOTE] = updated.quickHubNote
+        p[Keys.SEEN_PACKAGES] = updated.seenPackages
     }
 
     suspend fun saveDesktopItems(items: List<DesktopItem>) {
@@ -282,12 +319,14 @@ class LauncherPreferencesRepository(private val context: Context) {
         val prefs = context.launcherDataStore.data.first()
         val s = readSettings(prefs)
         val root = JSONObject().apply {
-            put("version", 1)
+            put("version", 2)
             put("themePreset", s.themePreset.name)
             put("diyThemeName", s.diyTheme.themeName)
             put("diyPrimaryHex", s.diyTheme.primaryColorHex)
             put("diySecondaryHex", s.diyTheme.secondaryColorHex)
             put("diyIsDark", s.diyTheme.isDark)
+            put("diyUseCustomGradient", s.diyTheme.useCustomGradientWallpaper)
+            put("diyGradientStyle", s.diyTheme.gradientStyleIndex)
             put("wallpaperId", s.wallpaperId)
             put("liveWallpaperEffect", s.liveWallpaperEffect.name)
             put("wallpaperDim", s.wallpaperDim.toDouble())
@@ -301,11 +340,19 @@ class LauncherPreferencesRepository(private val context: Context) {
             put("desktopTransition", s.desktopTransition.name)
             put("drawerTransition", s.drawerTransition.name)
             put("drawerLayoutMode", s.drawerLayoutMode.name)
+            put("autoOpenDrawerSearch", s.autoOpenDrawerSearch)
             put("dockStyle", s.dockStyle.name)
+            put("dockSlotCount", s.dockSlotCount)
+            put("dockPagesCount", s.dockPagesCount)
             put("iconShape", s.iconShape.name)
             put("iconFrame", s.iconFrame.name)
+            put("notificationBadgeStyle", s.notificationBadgeStyle.name)
             put("weatherCity", s.weatherCity)
             put("desktopPageCount", s.desktopPageCount)
+            put("infiniteDesktopLoop", s.infiniteDesktopLoop)
+            put("defaultHomePageIndex", s.defaultHomePageIndex)
+            put("quickHubNote", s.quickHubNote)
+            put("dockSwipeUpShortcuts", stringMapToJson(s.dockSwipeUpShortcuts))
             put("desktopItems", JSONArray(prefs[Keys.DESKTOP_ITEMS_JSON] ?: "[]"))
             put("dockApps", JSONArray(prefs[Keys.DOCK_APPS_JSON] ?: "[]"))
         }
@@ -324,6 +371,8 @@ class LauncherPreferencesRepository(private val context: Context) {
                         primaryColorHex = root.optLong("diyPrimaryHex", cur.diyTheme.primaryColorHex),
                         secondaryColorHex = root.optLong("diySecondaryHex", cur.diyTheme.secondaryColorHex),
                         isDark = root.optBoolean("diyIsDark", cur.diyTheme.isDark),
+                        useCustomGradientWallpaper = root.optBoolean("diyUseCustomGradient", cur.diyTheme.useCustomGradientWallpaper),
+                        gradientStyleIndex = root.optInt("diyGradientStyle", cur.diyTheme.gradientStyleIndex),
                     ),
                     wallpaperId = root.optString("wallpaperId", cur.wallpaperId),
                     liveWallpaperEffect = enumOrDefault(root.optString("liveWallpaperEffect"), cur.liveWallpaperEffect),
@@ -338,11 +387,19 @@ class LauncherPreferencesRepository(private val context: Context) {
                     desktopTransition = enumOrDefault(root.optString("desktopTransition"), cur.desktopTransition),
                     drawerTransition = enumOrDefault(root.optString("drawerTransition"), cur.drawerTransition),
                     drawerLayoutMode = enumOrDefault(root.optString("drawerLayoutMode"), cur.drawerLayoutMode),
+                    autoOpenDrawerSearch = root.optBoolean("autoOpenDrawerSearch", cur.autoOpenDrawerSearch),
                     dockStyle = enumOrDefault(root.optString("dockStyle"), cur.dockStyle),
+                    dockSlotCount = root.optInt("dockSlotCount", cur.dockSlotCount).coerceIn(4, 5),
+                    dockPagesCount = root.optInt("dockPagesCount", cur.dockPagesCount).coerceIn(1, 3),
                     iconShape = enumOrDefault(root.optString("iconShape"), cur.iconShape),
                     iconFrame = enumOrDefault(root.optString("iconFrame"), cur.iconFrame),
+                    notificationBadgeStyle = enumOrDefault(root.optString("notificationBadgeStyle"), cur.notificationBadgeStyle),
                     weatherCity = root.optString("weatherCity", cur.weatherCity),
                     desktopPageCount = root.optInt("desktopPageCount", cur.desktopPageCount).coerceIn(1, 6),
+                    infiniteDesktopLoop = root.optBoolean("infiniteDesktopLoop", cur.infiniteDesktopLoop),
+                    defaultHomePageIndex = root.optInt("defaultHomePageIndex", cur.defaultHomePageIndex).coerceAtLeast(0),
+                    quickHubNote = root.optString("quickHubNote", cur.quickHubNote),
+                    dockSwipeUpShortcuts = jsonToStringMap(root.optString("dockSwipeUpShortcuts").takeIf { it.isNotBlank() }),
                 )
                 writeSettings(p, next)
                 root.optJSONArray("desktopItems")?.let {
@@ -374,11 +431,13 @@ class LauncherPreferencesRepository(private val context: Context) {
                         put("type", "shortcut")
                         put("packageName", item.packageName)
                         put("activityName", item.activityName)
+                        put("slotIndex", item.slotIndex)
                         item.customLabel?.let { put("customLabel", it) }
                     }
                     is DesktopItem.AppFolder -> {
                         put("type", "folder")
                         put("name", item.name)
+                        put("slotIndex", item.slotIndex)
                         val keysArr = JSONArray()
                         item.appComponentKeys.forEach { keysArr.put(it) }
                         put("apps", keysArr)
@@ -416,6 +475,7 @@ class LauncherPreferencesRepository(private val context: Context) {
                                 packageName = obj.optString("packageName"),
                                 activityName = obj.optString("activityName"),
                                 customLabel = obj.optString("customLabel").takeIf { it.isNotEmpty() },
+                                slotIndex = obj.optInt("slotIndex", -1),
                             ),
                         )
                         "folder" -> {
@@ -427,6 +487,7 @@ class LauncherPreferencesRepository(private val context: Context) {
                                     pageIndex = page,
                                     name = obj.optString("name", "Folder"),
                                     appComponentKeys = keys,
+                                    slotIndex = obj.optInt("slotIndex", -1),
                                 ),
                             )
                         }
@@ -455,6 +516,29 @@ class LauncherPreferencesRepository(private val context: Context) {
         } catch (_: Exception) {
             emptyList()
         }
+    }
+
+    private fun jsonToStringMap(raw: String?): Map<String, String> {
+        if (raw.isNullOrBlank()) return emptyMap()
+        return try {
+            val obj = JSONObject(raw)
+            buildMap {
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    val v = obj.optString(k)
+                    if (v.isNotBlank()) put(k, v)
+                }
+            }
+        } catch (_: Exception) {
+            emptyMap()
+        }
+    }
+
+    private fun stringMapToJson(map: Map<String, String>): String {
+        val obj = JSONObject()
+        map.forEach { (k, v) -> obj.put(k, v) }
+        return obj.toString()
     }
 
     private inline fun <reified T : Enum<T>> enumOrDefault(value: String?, default: T): T {

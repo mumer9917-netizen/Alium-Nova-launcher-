@@ -43,3 +43,51 @@ val CyberPitch = Color(0xFF05050A)
 val CyberSurface = Color(0xFF12121F)
 val CyberMagenta = Color(0xFFEC4899)
 val CyberCyan = Color(0xFF22D3EE)
+
+// Obsidian Crimson Theme
+val CrimsonPitch = Color(0xFF090608)
+val CrimsonSurface = Color(0xFF191015)
+val CrimsonRed = Color(0xFFFF3358)
+val CrimsonOrange = Color(0xFFFF7A45)
+
+// Royal Amethyst Theme
+val AmethystDeep = Color(0xFF120B22)
+val AmethystSurface = Color(0xFF201538)
+val AmethystLavender = Color(0xFFC084FC)
+val AmethystPink = Color(0xFFF472B6)
+
+// Arctic Frost (Light)
+val ArcticBg = Color(0xFFEEF6FF)
+val ArcticSurface = Color(0xFFFFFFFF)
+val ArcticBlue = Color(0xFF0284C7)
+val ArcticTeal = Color(0xFF14B8A6)
+
+// Sakura Glow (Light)
+val SakuraBg = Color(0xFFFFF5F7)
+val SakuraSurface = Color(0xFFFFFFFF)
+val SakuraRose = Color(0xFFE11D48)
+val SakuraBlush = Color(0xFFFB7185)
+
+// Nordic Forest
+val ForestDeep = Color(0xFF0B1610)
+val ForestSurface = Color(0xFF14261C)
+val ForestSage = Color(0xFF84CC16)
+val ForestCream = Color(0xFFFDE68A)
+
+// Synthwave '84
+val SynthDeep = Color(0xFF130826)
+val SynthSurface = Color(0xFF221142)
+val SynthMagenta = Color(0xFFFF2E93)
+val SynthGold = Color(0xFFFFC857)
+
+// Monochrome Ink (Nothing / E-Ink inspired)
+val MonoBlack = Color(0xFF080808)
+val MonoSurface = Color(0xFF161616)
+val MonoWhite = Color(0xFFF8FAFC)
+val MonoSilver = Color(0xFFA1A1AA)
+
+// Desert Solaris
+val SolarisDeep = Color(0xFF1A100B)
+val SolarisSurface = Color(0xFF2B1A12)
+val SolarisAmber = Color(0xFFF59E0B)
+val SolarisTerracotta = Color(0xFFEA580C)

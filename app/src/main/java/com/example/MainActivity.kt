@@ -7,26 +7,57 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.model.DesktopItem
 import com.example.model.GestureAction
@@ -36,23 +67,29 @@ import com.example.ui.components.AppContextMenuSheet
 import com.example.ui.components.AppPickerDialog
 import com.example.ui.components.ControlCenterSheet
 import com.example.ui.components.FolderPopupDialog
+import com.example.ui.components.FramedAppIconBitmap
 import com.example.ui.components.LockedAppAuthDialog
 import com.example.ui.components.RenameShortcutDialog
 import com.example.ui.components.TransitionEffectsPickerSheet
 import com.example.ui.components.WidgetPickerSheet
+import com.example.ui.components.iconShapeFor
 import com.example.ui.screens.AppDrawerScreen
 import com.example.ui.screens.GlobalSearchOverlay
 import com.example.ui.screens.HiddenVaultScreen
 import com.example.ui.screens.HomeWorkspaceScreen
+import com.example.ui.screens.LauncherDropTargets
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.StorageInspectorScreen
 import com.example.ui.screens.ThemesAndIconsScreen
 import com.example.ui.screens.WallpaperBackdrop
 import com.example.ui.theme.AliumNovaTheme
+import com.example.ui.theme.LocalAliumTokens
 import com.example.viewmodel.AppPickerTarget
 import com.example.viewmodel.LauncherDestination
+import com.example.viewmodel.LauncherDragState
 import com.example.viewmodel.LauncherUiState
 import com.example.viewmodel.LauncherViewModel
+import kotlin.math.roundToInt
 
 class MainActivity : ComponentActivity() {
 
@@ -78,6 +115,7 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         viewModel.widgetHost.stopListening()
+        viewModel.onAppBackgrounded()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -100,6 +138,15 @@ private fun AliumNovaRoot(
 ) {
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
+    val dropTargets = remember { LauncherDropTargets() }
+    val currentDragState = rememberUpdatedState(state.dragState)
+    val currentCustomIconTarget = rememberUpdatedState(state.customIconTargetKey)
+
+    LaunchedEffect(state.destination) {
+        if (state.destination != LauncherDestination.HOME) {
+            dropTargets.clearTransient()
+        }
+    }
 
     val defaultLauncherRequester = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult(),
@@ -111,6 +158,25 @@ private fun AliumNovaRoot(
         contract = ActivityResultContracts.StartActivityForResult(),
     ) { result ->
         viewModel.completePendingSystemWidgetBind(result.resultCode == Activity.RESULT_OK)
+    }
+
+    val customIconPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia(),
+    ) { uri ->
+        val key = currentCustomIconTarget.value
+        if (key != null && uri != null) {
+            viewModel.setPerAppCustomIcon(key, uri)
+        } else {
+            viewModel.setCustomIconTargetKey(null)
+        }
+    }
+
+    LaunchedEffect(state.customIconTargetKey) {
+        if (state.customIconTargetKey != null) {
+            customIconPicker.launch(
+                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+            )
+        }
     }
 
     LaunchedEffect(state.pendingBindWidgetProvider, state.pendingBindWidgetId) {
@@ -145,12 +211,39 @@ private fun AliumNovaRoot(
             },
             modifier = Modifier.fillMaxSize(),
         ) { _ ->
-            Box(modifier = Modifier.fillMaxSize()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                                val drag = currentDragState.value
+                                if (drag != null) {
+                                    val pressedChange = event.changes.firstOrNull { it.pressed }
+                                    if (pressedChange != null) {
+                                        viewModel.updateDragPointer(pressedChange.position)
+                                        pressedChange.consume()
+                                    } else {
+                                        val releasePos = event.changes.firstOrNull()?.position
+                                            ?: drag.pointerInRoot
+                                        resolveLauncherDrop(
+                                            dropPos = releasePos,
+                                            dropTargets = dropTargets,
+                                            viewModel = viewModel,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    },
+            ) {
                 WallpaperBackdrop(
                     wallpaperId = state.settings.wallpaperId,
                     customWallpaperUri = state.settings.customWallpaperUri,
                     liveEffect = state.settings.liveWallpaperEffect,
                     dimAlpha = state.settings.wallpaperDim,
+                    diyTheme = state.settings.diyTheme,
                 )
 
                 AnimatedContent(
@@ -159,10 +252,32 @@ private fun AliumNovaRoot(
                         when (targetState) {
                             LauncherDestination.APP_DRAWER,
                             LauncherDestination.GLOBAL_SEARCH ->
-                                (slideInVertically { it / 3 } + fadeIn()) togetherWith fadeOut()
+                                (slideInVertically(
+                                    animationSpec = spring(
+                                        dampingRatio = 0.88f,
+                                        stiffness = Spring.StiffnessMediumLow,
+                                    ),
+                                ) { it / 4 } + scaleIn(
+                                    initialScale = 0.95f,
+                                    animationSpec = tween(220),
+                                ) + fadeIn(tween(200))) togetherWith (scaleOut(
+                                    targetScale = 0.96f,
+                                    animationSpec = tween(180),
+                                ) + fadeOut(tween(180)))
+
                             LauncherDestination.HOME ->
-                                fadeIn() togetherWith (slideOutVertically { it / 4 } + fadeOut())
-                            else -> fadeIn() togetherWith fadeOut()
+                                (scaleIn(
+                                    initialScale = 0.96f,
+                                    animationSpec = tween(220),
+                                ) + fadeIn(tween(220))) togetherWith (slideOutVertically(
+                                    animationSpec = tween(220),
+                                ) { it / 5 } + fadeOut(tween(180)))
+
+                            else ->
+                                (scaleIn(
+                                    initialScale = 0.95f,
+                                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                                ) + fadeIn(tween(220))) togetherWith (fadeOut(tween(160)))
                         }
                     },
                     label = "launcher_destination",
@@ -171,6 +286,7 @@ private fun AliumNovaRoot(
                         LauncherDestination.HOME -> HomeWorkspaceScreen(
                             state = state,
                             widgetHost = viewModel.widgetHost,
+                            dropTargets = dropTargets,
                             loadIcon = viewModel::loadIconBitmap,
                             onSetActivePage = viewModel::setActiveDesktopPage,
                             onLaunchApp = { app -> viewModel.launchApp(app) },
@@ -180,11 +296,13 @@ private fun AliumNovaRoot(
                             onSetEditMode = viewModel::setEditMode,
                             onOpenControlCenter = { viewModel.setShowControlCenter(true) },
                             onRemoveDesktopItem = viewModel::removeDesktopItem,
-                            onReorderOrMergeItems = viewModel::reorderOrMergeDesktopItems,
                             onOpenWidgetPicker = { viewModel.setShowWidgetPicker(true) },
                             onOpenEffectsPicker = { viewModel.setShowEffectsPicker(true) },
                             onAddDesktopPage = viewModel::addDesktopPage,
+                            onRemoveDesktopPage = viewModel::removeDesktopPage,
+                            onSetDefaultHomePage = viewModel::setDefaultHomePage,
                             onEditDock = { viewModel.setAppPickerTarget(AppPickerTarget.EditDock) },
+                            onDockSwipeUp = viewModel::handleDockSwipeUp,
                             onExecuteGesture = viewModel::handleGesture,
                             onOpenClock = viewModel::openSystemClock,
                             onRefreshWeatherAndNews = viewModel::refreshWeatherAndNews,
@@ -195,6 +313,9 @@ private fun AliumNovaRoot(
                             onRequestSetDefaultLauncher = {
                                 defaultLauncherRequester.launch(viewModel.createDefaultLauncherIntent())
                             },
+                            onDismissOnboarding = viewModel::dismissOnboarding,
+                            onUpdateHubNote = viewModel::updateQuickHubNote,
+                            onStartDragDesktopItem = viewModel::startDragDesktopItem,
                         )
 
                         LauncherDestination.APP_DRAWER -> AppDrawerScreen(
@@ -203,6 +324,7 @@ private fun AliumNovaRoot(
                             onBack = { viewModel.navigateTo(LauncherDestination.HOME) },
                             onLaunchApp = { app -> viewModel.launchApp(app) },
                             onLongPressApp = { app -> viewModel.showAppContextMenu(app, null) },
+                            onStartDragFromDrawer = viewModel::startDragFromDrawer,
                             onNavigate = viewModel::navigateTo,
                             onSelectLayoutMode = { mode ->
                                 viewModel.updateSettings { it.copy(drawerLayoutMode = mode) }
@@ -277,6 +399,17 @@ private fun AliumNovaRoot(
                         )
                     }
                 }
+
+                // Floating Drag Ghost Preview rendered above everything
+                val activeDrag = state.dragState
+                if (activeDrag != null) {
+                    FloatingDragIconOverlay(
+                        dragState = activeDrag,
+                        state = state,
+                        loadIcon = viewModel::loadIconBitmap,
+                        modifier = Modifier.zIndex(60f),
+                    )
+                }
             }
         }
 
@@ -300,15 +433,26 @@ private fun AliumNovaRoot(
             val inDock = state.dockApps.any { it.componentKey == contextApp.componentKey }
             val desktopId = state.contextMenuDesktopItemId
             val isLocked = contextApp.packageName in state.settings.lockedPackages
+            val hasCustomIcon = contextApp.componentKey in state.settings.perAppCustomIcons
+            val dockSwipeTargetKey = state.settings.dockSwipeUpShortcuts[contextApp.componentKey]
+            val dockSwipeAppLabel = dockSwipeTargetKey?.let { key ->
+                state.visibleApps.firstOrNull { it.componentKey == key }?.label
+            }
             AppContextMenuSheet(
                 app = contextApp,
                 desktopItemId = desktopId,
                 isInDock = inDock,
                 isLocked = isLocked,
+                hasCustomIcon = hasCustomIcon,
+                dockSwipeUpAppLabel = dockSwipeAppLabel,
+                quickShortcuts = state.contextAppShortcuts,
                 onDismiss = { viewModel.showAppContextMenu(null) },
                 onLaunch = {
                     viewModel.showAppContextMenu(null)
                     viewModel.launchApp(contextApp)
+                },
+                onLaunchQuickShortcut = { shortcutId ->
+                    viewModel.launchAppQuickShortcut(contextApp.packageName, shortcutId)
                 },
                 onAppInfo = { viewModel.openAppInfo(contextApp) },
                 onAddToDesktop = {
@@ -317,6 +461,23 @@ private fun AliumNovaRoot(
                 },
                 onRenameShortcut = if (desktopId != null) {
                     { viewModel.setRenameShortcutItemId(desktopId) }
+                } else {
+                    null
+                },
+                onChangeCustomIcon = { viewModel.setCustomIconTargetKey(contextApp.componentKey) },
+                onResetCustomIcon = if (hasCustomIcon) {
+                    {
+                        viewModel.setPerAppCustomIcon(contextApp.componentKey, null)
+                        viewModel.showAppContextMenu(null)
+                    }
+                } else {
+                    null
+                },
+                onAssignDockSwipeUp = if (inDock) {
+                    {
+                        viewModel.showAppContextMenu(null)
+                        viewModel.setAppPickerTarget(AppPickerTarget.AssignDockSwipeUp(contextApp.componentKey))
+                    }
                 } else {
                     null
                 },
@@ -459,6 +620,9 @@ private fun AliumNovaRoot(
                     .filter { it.pageIndex == pickerTarget.pageIndex }
                     .map { "${it.packageName}/${it.activityName}" }
                     .toSet()
+                is AppPickerTarget.AssignDockSwipeUp -> state.settings.dockSwipeUpShortcuts[pickerTarget.dockComponentKey]
+                    ?.let { setOf(it) }
+                    ?: emptySet()
             }
             AppPickerDialog(
                 target = pickerTarget,
@@ -477,10 +641,128 @@ private fun AliumNovaRoot(
                         is AppPickerTarget.AddToDesktopPage -> {
                             viewModel.addAppShortcutToDesktop(app, pickerTarget.pageIndex)
                         }
+                        is AppPickerTarget.AssignDockSwipeUp -> {
+                            val next = if (app.componentKey in selectedKeys) null else app.componentKey
+                            viewModel.assignDockSwipeUpApp(pickerTarget.dockComponentKey, next)
+                        }
                     }
                 },
                 onDismiss = { viewModel.setAppPickerTarget(null) },
             )
+        }
+    }
+}
+
+private fun resolveLauncherDrop(
+    dropPos: Offset,
+    dropTargets: LauncherDropTargets,
+    viewModel: LauncherViewModel,
+) {
+    // 1. Check top drop bar actions (Remove, App Info, Uninstall)
+    val hitTopAction = dropTargets.topActionBounds.entries.firstOrNull { (_, rect) ->
+        rect != Rect.Zero && rect.contains(dropPos)
+    }
+    if (hitTopAction != null) {
+        viewModel.finishDragOnTopAction(hitTopAction.key)
+        return
+    }
+
+    // 2. Check Dock slots & Dock bar area
+    if (dropTargets.dockAreaBounds != Rect.Zero && dropTargets.dockAreaBounds.contains(dropPos)) {
+        val dockSlot = dropTargets.dockSlotBounds.entries
+            .filter { (_, rect) -> rect != Rect.Zero }
+            .minByOrNull { (_, rect) -> (rect.center - dropPos).getDistance() }
+        viewModel.finishDragOnDock(dockSlot?.key)
+        return
+    }
+
+    // 3. Check current Desktop page slots
+    val currentPage = dropTargets.currentDesktopPage
+    val pageSlots = dropTargets.slotBounds.entries
+        .filter { (key, rect) -> key.first == currentPage && rect != Rect.Zero }
+
+    val exactSlot = pageSlots.firstOrNull { (_, rect) -> rect.contains(dropPos) }
+    if (exactSlot != null) {
+        viewModel.finishDragOnDesktopSlot(
+            targetPage = currentPage,
+            targetSlot = exactSlot.key.second,
+            mergeIntoFolder = true,
+        )
+        return
+    }
+
+    if (dropTargets.desktopAreaBounds != Rect.Zero && dropTargets.desktopAreaBounds.contains(dropPos)) {
+        val nearest = pageSlots.minByOrNull { (_, rect) -> (rect.center - dropPos).getDistance() }
+        if (nearest != null) {
+            viewModel.finishDragOnDesktopSlot(
+                targetPage = currentPage,
+                targetSlot = nearest.key.second,
+                mergeIntoFolder = true,
+            )
+            return
+        }
+    }
+
+    viewModel.cancelDrag()
+}
+
+@Composable
+private fun FloatingDragIconOverlay(
+    dragState: LauncherDragState,
+    state: LauncherUiState,
+    loadIcon: suspend (String, String) -> ImageBitmap?,
+    modifier: Modifier = Modifier,
+) {
+    val tokens = LocalAliumTokens.current
+    val density = LocalDensity.current
+    val iconSize = (state.settings.iconSizeDp + 6).dp
+    val halfPx = with(density) { iconSize.toPx() / 2f }
+    val liftOffsetPx = with(density) { 42.dp.toPx() }
+    val xPx = (dragState.pointerInRoot.x - halfPx).roundToInt()
+    val yPx = (dragState.pointerInRoot.y - halfPx - liftOffsetPx).roundToInt()
+
+    var bitmap by remember(dragState.app?.componentKey) { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(dragState.app?.componentKey) {
+        val app = dragState.app
+        bitmap = if (app != null) loadIcon(app.packageName, app.activityName) else null
+    }
+
+    Box(
+        modifier = modifier
+            .offset { IntOffset(xPx, yPx) }
+            .size(iconSize + 10.dp)
+            .shadow(16.dp, iconShapeFor(state.settings.iconShape))
+            .clip(iconShapeFor(state.settings.iconShape))
+            .background(Color.Black.copy(alpha = 0.4f))
+            .border(2.dp, tokens.accentPrimary, iconShapeFor(state.settings.iconShape))
+            .padding(4.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (dragState.app != null) {
+            FramedAppIconBitmap(
+                bitmap = bitmap,
+                contentDescription = dragState.app.label,
+                iconSize = iconSize,
+                shape = iconShapeFor(state.settings.iconShape),
+                frameStyle = state.settings.iconFrame,
+                accentPrimary = tokens.accentPrimary,
+                accentSecondary = tokens.accentSecondary,
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .size(iconSize)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(tokens.glassSurface),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.Rounded.Folder,
+                    contentDescription = dragState.folder?.name ?: "Folder",
+                    tint = tokens.accentPrimary,
+                    modifier = Modifier.size(iconSize * 0.6f),
+                )
+            }
         }
     }
 }

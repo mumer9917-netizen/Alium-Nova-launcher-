@@ -1,8 +1,12 @@
 package com.example.ui.components
 
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,8 +33,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.AddToHomeScreen
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CreateNewFolder
@@ -38,6 +44,7 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Dock
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Fingerprint
+import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
@@ -45,6 +52,7 @@ import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.RemoveCircleOutline
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.SwipeUp
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material.icons.rounded.Widgets
@@ -62,6 +70,7 @@ import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -69,7 +78,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -79,6 +90,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import com.example.model.AppQuickShortcutInfo
 import com.example.model.BuiltInWidgetType
 import com.example.model.DesktopItem
 import com.example.model.FolderStyle
@@ -98,11 +110,18 @@ fun AppContextMenuSheet(
     desktopItemId: String?,
     isInDock: Boolean,
     isLocked: Boolean,
+    hasCustomIcon: Boolean,
+    dockSwipeUpAppLabel: String?,
+    quickShortcuts: List<AppQuickShortcutInfo>,
     onDismiss: () -> Unit,
     onLaunch: () -> Unit,
+    onLaunchQuickShortcut: (String) -> Unit,
     onAppInfo: () -> Unit,
     onAddToDesktop: () -> Unit,
     onRenameShortcut: (() -> Unit)?,
+    onChangeCustomIcon: () -> Unit,
+    onResetCustomIcon: (() -> Unit)?,
+    onAssignDockSwipeUp: (() -> Unit)?,
     onMoveLeft: (() -> Unit)?,
     onMoveRight: (() -> Unit)?,
     onRemoveFromDesktop: (() -> Unit)?,
@@ -112,6 +131,7 @@ fun AppContextMenuSheet(
     onHideApp: () -> Unit,
     onUninstall: () -> Unit,
 ) {
+    val tokens = LocalAliumTokens.current
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.surface,
@@ -157,6 +177,50 @@ fun AppContextMenuSheet(
                     }
                 }
             }
+
+            if (quickShortcuts.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(
+                    text = "Quick Shortcuts",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = tokens.accentPrimary,
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    quickShortcuts.forEach { shortcut ->
+                        Row(
+                            modifier = Modifier
+                                .heightIn(min = 40.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(tokens.accentPrimary.copy(alpha = 0.14f))
+                                .border(1.dp, tokens.glassBorder, RoundedCornerShape(14.dp))
+                                .clickable { onLaunchQuickShortcut(shortcut.id) }
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                Icons.Rounded.Bolt,
+                                contentDescription = null,
+                                tint = tokens.accentPrimary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = shortcut.shortLabel,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+            }
+
             Spacer(modifier = Modifier.height(12.dp))
 
             ContextActionRow(Icons.Rounded.OpenInNew, "Open App", onClick = onLaunch)
@@ -174,10 +238,25 @@ fun AppContextMenuSheet(
                 )
             }
             ContextActionRow(
+                Icons.Rounded.AddPhotoAlternate,
+                if (hasCustomIcon) "Change Custom Icon" else "Pick Custom Icon Photo",
+                onClick = onChangeCustomIcon,
+            )
+            if (hasCustomIcon && onResetCustomIcon != null) {
+                ContextActionRow(Icons.Rounded.Close, "Reset Custom Icon", onClick = onResetCustomIcon)
+            }
+            ContextActionRow(
                 Icons.Rounded.Dock,
                 if (isInDock) "Remove from Dock" else "Pin to Dock",
                 onClick = onToggleDock,
             )
+            if (isInDock && onAssignDockSwipeUp != null) {
+                ContextActionRow(
+                    Icons.Rounded.SwipeUp,
+                    if (dockSwipeUpAppLabel != null) "Dock Swipe-Up: $dockSwipeUpAppLabel" else "Set Dock Swipe-Up App",
+                    onClick = onAssignDockSwipeUp,
+                )
+            }
             ContextActionRow(Icons.Rounded.CreateNewFolder, "Create Folder with App", onClick = onCreateFolder)
             ContextActionRow(
                 if (isLocked) Icons.Rounded.LockOpen else Icons.Rounded.Lock,
@@ -270,6 +349,21 @@ fun FolderPopupDialog(
     val tokens = LocalAliumTokens.current
     var renaming by remember { mutableStateOf(false) }
     var draftName by remember(folder.name) { mutableStateOf(folder.name) }
+    var appeared by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { appeared = true }
+    val scale by animateFloatAsState(
+        targetValue = if (appeared) 1f else 0.86f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMediumLow,
+        ),
+        label = "folder_popup_scale",
+    )
+    val alpha by animateFloatAsState(
+        targetValue = if (appeared) 1f else 0f,
+        animationSpec = spring(stiffness = Spring.StiffnessMedium),
+        label = "folder_popup_alpha",
+    )
 
     val bgColor = when (folderStyle) {
         FolderStyle.FROSTED_GLASS -> MaterialTheme.colorScheme.surface.copy(alpha = 0.94f)
@@ -282,6 +376,8 @@ fun FolderPopupDialog(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .scale(scale)
+                .alpha(alpha)
                 .clip(RoundedCornerShape(28.dp))
                 .background(bgColor)
                 .border(1.5.dp, tokens.glassBorder, RoundedCornerShape(28.dp))
@@ -377,12 +473,17 @@ fun FolderPopupDialog(
 
 @Composable
 fun DesktopEditModeBar(
+    currentDesktopPage: Int,
+    totalDesktopPages: Int,
+    isDefaultHomePage: Boolean,
     onWallpapers: () -> Unit,
     onThemes: () -> Unit,
     onWidgets: () -> Unit,
     onEffects: () -> Unit,
     onSettings: () -> Unit,
     onAddPage: () -> Unit,
+    onRemovePage: () -> Unit,
+    onSetHomePage: () -> Unit,
     onDone: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -403,7 +504,7 @@ fun DesktopEditModeBar(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "Customize Home",
+                    text = "Customize Page ${currentDesktopPage + 1}",
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
@@ -411,7 +512,7 @@ fun DesktopEditModeBar(
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = "Drag icons to reorder or make folder",
+                    text = "Drag to any slot, edge, dock or folder",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -423,16 +524,42 @@ fun DesktopEditModeBar(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                IconButton(
+                    onClick = onSetHomePage,
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (isDefaultHomePage) tokens.accentPrimary.copy(alpha = 0.24f)
+                            else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                        ),
+                ) {
+                    Icon(
+                        Icons.Rounded.Home,
+                        contentDescription = "Set as default home page",
+                        tint = if (isDefaultHomePage) tokens.accentPrimary else MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                if (totalDesktopPages > 1) {
+                    OutlinedButton(
+                        onClick = onRemovePage,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                        modifier = Modifier.heightIn(min = 38.dp),
+                    ) {
+                        Text("- Page", maxLines = 1)
+                    }
+                }
                 OutlinedButton(
                     onClick = onAddPage,
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
                     modifier = Modifier.heightIn(min = 38.dp),
                 ) {
                     Text("+ Page", maxLines = 1)
                 }
                 Button(
                     onClick = onDone,
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                     modifier = Modifier.heightIn(min = 38.dp),
                 ) {
                     Text("Done", maxLines = 1)
@@ -685,6 +812,7 @@ fun AppPickerDialog(
         is AppPickerTarget.AddToDesktopPage -> "Pin App to Page ${target.pageIndex + 1}"
         is AppPickerTarget.EditDock -> "Customize Dock Apps"
         is AppPickerTarget.AddToFolder -> "Add Apps to Folder"
+        is AppPickerTarget.AssignDockSwipeUp -> "Pick Swipe-Up Launch App"
     }
     AlertDialog(
         onDismissRequest = onDismiss,

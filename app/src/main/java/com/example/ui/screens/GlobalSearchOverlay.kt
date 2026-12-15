@@ -95,7 +95,7 @@ fun GlobalSearchOverlay(
 
     val matchedApps = remember(query, state.visibleApps) {
         if (query.isBlank()) state.frequentApps
-        else state.visibleApps.filter { it.label.contains(query.trim(), ignoreCase = true) }
+        else state.visibleApps.filter { matchesFuzzyAppQuery(it, query) }
     }
 
     val matchedSettings = remember(query) {
@@ -194,6 +194,7 @@ fun GlobalSearchOverlay(
                             frameStyle = state.settings.iconFrame,
                             showLabel = true,
                             showNotificationDot = state.settings.showNotificationDots,
+                            badgeStyle = state.settings.notificationBadgeStyle,
                             unreadCount = state.unreadBadgeCounts[app.packageName] ?: 0,
                             isLocked = app.packageName in state.settings.lockedPackages,
                             loadIcon = loadIcon,

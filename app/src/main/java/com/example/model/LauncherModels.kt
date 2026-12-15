@@ -35,6 +35,7 @@ data class InstalledAppInfo(
     val label: String,
     val category: SmartCategory,
     val isSystemApp: Boolean = false,
+    val firstInstallTime: Long = 0L,
 ) {
     val componentKey: String get() = "$packageName/$activityName"
 }
@@ -102,7 +103,7 @@ enum class LauncherThemePreset(
     MINIMAL_LIGHT(
         title = "Minimal Pearl",
         subtitle = "Crisp Light & Cobalt",
-        wallpaperId = "wall_nebula",
+        wallpaperId = "wall_arctic",
         defaultIconShape = IconShapeStyle.CIRCLE,
         defaultIconFrame = IconFrameStyle.ORIGINAL,
         defaultClockStyle = ClockStyle.COMPACT_PILL,
@@ -114,7 +115,7 @@ enum class LauncherThemePreset(
     CYBER_PULSE(
         title = "Cyber Pulse",
         subtitle = "OLED Black & Neon Ring",
-        wallpaperId = "wall_nebula",
+        wallpaperId = "wall_synthwave",
         defaultIconShape = IconShapeStyle.OCTAGON,
         defaultIconFrame = IconFrameStyle.NEON_RING,
         defaultClockStyle = ClockStyle.NOVA_DIGITAL,
@@ -123,9 +124,105 @@ enum class LauncherThemePreset(
         previewSecondary = Color(0xFF22D3EE),
         previewBackground = Color(0xFF05050A),
     ),
+    OBSIDIAN_CRIMSON(
+        title = "Obsidian Crimson",
+        subtitle = "AMOLED Carbon & Neon Red",
+        wallpaperId = "wall_crimson",
+        defaultIconShape = IconShapeStyle.OCTAGON,
+        defaultIconFrame = IconFrameStyle.NEON_RING,
+        defaultClockStyle = ClockStyle.NOVA_DIGITAL,
+        defaultDockStyle = DockStyle.NEON_BORDER,
+        previewPrimary = Color(0xFFFF3358),
+        previewSecondary = Color(0xFFFF7A45),
+        previewBackground = Color(0xFF090608),
+    ),
+    ROYAL_AMETHYST(
+        title = "Royal Amethyst",
+        subtitle = "Velvet Plum & Lavender",
+        wallpaperId = "wall_amethyst",
+        defaultIconShape = IconShapeStyle.SQUIRCLE,
+        defaultIconFrame = IconFrameStyle.GLASS_FRAME,
+        defaultClockStyle = ClockStyle.ANALOG_ORBIT,
+        defaultDockStyle = DockStyle.GLASS_PILL,
+        previewPrimary = Color(0xFFC084FC),
+        previewSecondary = Color(0xFFF472B6),
+        previewBackground = Color(0xFF120B22),
+    ),
+    ARCTIC_FROST(
+        title = "Arctic Frost",
+        subtitle = "Glacial Blue & Frosted Ice",
+        wallpaperId = "wall_arctic",
+        defaultIconShape = IconShapeStyle.SQUIRCLE,
+        defaultIconFrame = IconFrameStyle.GLASS_FRAME,
+        defaultClockStyle = ClockStyle.COMPACT_PILL,
+        defaultDockStyle = DockStyle.FULL_FROSTED,
+        previewPrimary = Color(0xFF0284C7),
+        previewSecondary = Color(0xFF14B8A6),
+        previewBackground = Color(0xFFEEF6FF),
+    ),
+    SAKURA_GLOW(
+        title = "Sakura Glow",
+        subtitle = "Blush Rose & Warm Pearl",
+        wallpaperId = "wall_sakura",
+        defaultIconShape = IconShapeStyle.TEARDROP,
+        defaultIconFrame = IconFrameStyle.ORIGINAL,
+        defaultClockStyle = ClockStyle.MINIMAL_STACK,
+        defaultDockStyle = DockStyle.FULL_FROSTED,
+        previewPrimary = Color(0xFFE11D48),
+        previewSecondary = Color(0xFFFB7185),
+        previewBackground = Color(0xFFFFF5F7),
+    ),
+    NORDIC_FOREST(
+        title = "Nordic Forest",
+        subtitle = "Deep Pine & Warm Sage",
+        wallpaperId = "wall_forest",
+        defaultIconShape = IconShapeStyle.ROUNDED_SQUARE,
+        defaultIconFrame = IconFrameStyle.DARK_BADGE,
+        defaultClockStyle = ClockStyle.MINIMAL_STACK,
+        defaultDockStyle = DockStyle.GLASS_PILL,
+        previewPrimary = Color(0xFF84CC16),
+        previewSecondary = Color(0xFFFDE68A),
+        previewBackground = Color(0xFF0B1610),
+    ),
+    SYNTHWAVE_84(
+        title = "Synthwave '84",
+        subtitle = "Retro Magenta & Horizon Gold",
+        wallpaperId = "wall_synthwave",
+        defaultIconShape = IconShapeStyle.ROUNDED_SQUARE,
+        defaultIconFrame = IconFrameStyle.NEON_RING,
+        defaultClockStyle = ClockStyle.NOVA_DIGITAL,
+        defaultDockStyle = DockStyle.NEON_BORDER,
+        previewPrimary = Color(0xFFFF2E93),
+        previewSecondary = Color(0xFFFFC857),
+        previewBackground = Color(0xFF130826),
+    ),
+    NOTHING_MONO(
+        title = "Monochrome Ink",
+        subtitle = "Pure B&W Minimal Matrix",
+        wallpaperId = "wall_mono",
+        defaultIconShape = IconShapeStyle.CIRCLE,
+        defaultIconFrame = IconFrameStyle.MONOCHROME_TINT,
+        defaultClockStyle = ClockStyle.MINIMAL_STACK,
+        defaultDockStyle = DockStyle.GLASS_PILL,
+        previewPrimary = Color(0xFFF8FAFC),
+        previewSecondary = Color(0xFFA1A1AA),
+        previewBackground = Color(0xFF080808),
+    ),
+    DESERT_SOLARIS(
+        title = "Desert Solaris",
+        subtitle = "Terracotta & Warm Amber",
+        wallpaperId = "wall_solaris",
+        defaultIconShape = IconShapeStyle.SQUIRCLE,
+        defaultIconFrame = IconFrameStyle.DARK_BADGE,
+        defaultClockStyle = ClockStyle.ANALOG_ORBIT,
+        defaultDockStyle = DockStyle.GLASS_PILL,
+        previewPrimary = Color(0xFFF59E0B),
+        previewSecondary = Color(0xFFEA580C),
+        previewBackground = Color(0xFF1A100B),
+    ),
     DIY_CUSTOM(
         title = "My DIY Theme",
-        subtitle = "Custom colors & layout",
+        subtitle = "Custom colors & gradient studio",
         wallpaperId = "wall_nebula",
         defaultIconShape = IconShapeStyle.SQUIRCLE,
         defaultIconFrame = IconFrameStyle.GLASS_FRAME,
@@ -142,6 +239,8 @@ data class DiyThemeConfig(
     val primaryColorHex: Long = 0xFF38BDF8,
     val secondaryColorHex: Long = 0xFFA855F7,
     val isDark: Boolean = true,
+    val useCustomGradientWallpaper: Boolean = false,
+    val gradientStyleIndex: Int = 0,
 )
 
 enum class LiveWallpaperEffect(val title: String, val subtitle: String) {
@@ -179,10 +278,17 @@ enum class VaultLockMode(val title: String) {
     PATTERN_3X3("3x3 Pattern"),
 }
 
+enum class NotificationBadgeStyle(val title: String) {
+    NUMERIC_PILL("Count (1..99+)"),
+    MINIMAL_DOT("Minimal Dot"),
+    DYNAMIC_COLOR_DOT("Accent Dot"),
+}
+
 data class BuiltInWallpaper(
     val id: String,
     val title: String,
     @DrawableRes val resId: Int,
+    val gradientColors: List<Color>? = null,
 )
 
 val BUILT_IN_WALLPAPERS = listOf(
@@ -190,6 +296,54 @@ val BUILT_IN_WALLPAPERS = listOf(
     BuiltInWallpaper("wall_gold", "Prism Gold", R.drawable.img_wall_prism_gold_1797277774358),
     BuiltInWallpaper("wall_emerald", "Emerald Glass", R.drawable.img_wall_emerald_glass_1797277778755),
     BuiltInWallpaper("wall_coral", "Sunset Coral", R.drawable.img_wall_sunset_coral_1797277775715),
+    BuiltInWallpaper(
+        "wall_crimson",
+        "Obsidian Crimson",
+        R.drawable.img_wall_nova_nebula_1797277777607,
+        gradientColors = listOf(Color(0xFF090608), Color(0xFF3E0B1B), Color(0xFF9E1938), Color(0xFF090608)),
+    ),
+    BuiltInWallpaper(
+        "wall_amethyst",
+        "Royal Amethyst",
+        R.drawable.img_wall_sunset_coral_1797277775715,
+        gradientColors = listOf(Color(0xFF120B22), Color(0xFF3B1B6E), Color(0xFF7E22CE), Color(0xFF120B22)),
+    ),
+    BuiltInWallpaper(
+        "wall_arctic",
+        "Arctic Frost",
+        R.drawable.img_wall_nova_nebula_1797277777607,
+        gradientColors = listOf(Color(0xFFDBEAFE), Color(0xFFBAE6FD), Color(0xFF99F6E4), Color(0xFFF0F9FF)),
+    ),
+    BuiltInWallpaper(
+        "wall_sakura",
+        "Sakura Glow",
+        R.drawable.img_wall_sunset_coral_1797277775715,
+        gradientColors = listOf(Color(0xFFFFE4E6), Color(0xFFFECDD3), Color(0xFFFDE68A), Color(0xFFFFF1F2)),
+    ),
+    BuiltInWallpaper(
+        "wall_forest",
+        "Nordic Forest",
+        R.drawable.img_wall_emerald_glass_1797277778755,
+        gradientColors = listOf(Color(0xFF0B1610), Color(0xFF163825), Color(0xFF2B5B34), Color(0xFF0B1610)),
+    ),
+    BuiltInWallpaper(
+        "wall_synthwave",
+        "Synthwave '84",
+        R.drawable.img_wall_sunset_coral_1797277775715,
+        gradientColors = listOf(Color(0xFF130826), Color(0xFF581C87), Color(0xFFDB2777), Color(0xFF090514)),
+    ),
+    BuiltInWallpaper(
+        "wall_mono",
+        "Monochrome Ink",
+        R.drawable.img_wall_nova_nebula_1797277777607,
+        gradientColors = listOf(Color(0xFF050505), Color(0xFF1A1A1A), Color(0xFF27272A), Color(0xFF050505)),
+    ),
+    BuiltInWallpaper(
+        "wall_solaris",
+        "Desert Solaris",
+        R.drawable.img_wall_prism_gold_1797277774358,
+        gradientColors = listOf(Color(0xFF1A100B), Color(0xFF5C2811), Color(0xFFB45309), Color(0xFF1A100B)),
+    ),
 )
 
 enum class IconShapeStyle(val title: String) {
@@ -215,6 +369,8 @@ enum class TransitionEffect(val title: String, val subtitle: String) {
     DEPTH_STACK("Depth Stack", "Layered card zoom"),
     ZOOM_FADE("Zoom & Fade", "Dynamic scale crossfade"),
     ACCORDION("Accordion", "Hinged fold transition"),
+    CARD_FLIP("Card Flip", "Silky 3D card turn"),
+    PARALLAX_GLIDE("Parallax Glide", "Depth-layered drift"),
 }
 
 enum class ClockStyle(val title: String) {
@@ -268,6 +424,7 @@ sealed interface DesktopItem {
         val packageName: String,
         val activityName: String,
         val customLabel: String? = null,
+        val slotIndex: Int = -1,
     ) : DesktopItem
 
     data class AppFolder(
@@ -275,6 +432,7 @@ sealed interface DesktopItem {
         override val pageIndex: Int,
         val name: String,
         val appComponentKeys: List<String>,
+        val slotIndex: Int = -1,
     ) : DesktopItem
 
     data class BuiltInWidget(
@@ -316,14 +474,19 @@ data class LauncherSettings(
     val drawerColumns: Int = 4,
     val showFrequentInDrawer: Boolean = true,
     val drawerTransparency: Float = 0.88f,
+    val autoOpenDrawerSearch: Boolean = false,
     val dockEnabled: Boolean = true,
     val dockSlotCount: Int = 5,
+    val dockPagesCount: Int = 1,
     val dockStyle: DockStyle = DockStyle.GLASS_PILL,
     val showDockLabels: Boolean = false,
+    val dockSwipeUpShortcuts: Map<String, String> = emptyMap(),
     val iconShape: IconShapeStyle = IconShapeStyle.SQUIRCLE,
     val iconFrame: IconFrameStyle = IconFrameStyle.GLASS_FRAME,
     val selectedIconPackPackage: String? = null,
+    val perAppCustomIcons: Map<String, String> = emptyMap(),
     val showNotificationDots: Boolean = true,
+    val notificationBadgeStyle: NotificationBadgeStyle = NotificationBadgeStyle.NUMERIC_PILL,
     val swipeUpAction: GestureAction = GestureAction.OPEN_DRAWER,
     val swipeDownAction: GestureAction = GestureAction.EXPAND_NOTIFICATIONS,
     val doubleTapAction: GestureAction = GestureAction.QUICK_SEARCH,
@@ -338,6 +501,11 @@ data class LauncherSettings(
     val vaultPatternHash: String? = null,
     val biometricVaultEnabled: Boolean = true,
     val desktopPageCount: Int = 2,
+    val infiniteDesktopLoop: Boolean = false,
+    val defaultHomePageIndex: Int = 0,
+    val onboardingCompleted: Boolean = false,
+    val quickHubNote: String = "",
+    val seenPackages: Set<String> = emptySet(),
 )
 
 data class IconPackInfo(
@@ -397,4 +565,17 @@ data class SystemWidgetProviderInfo(
     val label: String,
     val packageName: String,
     val minHeightDp: Int,
+)
+
+data class NotificationDigestItem(
+    val packageName: String,
+    val title: String,
+    val text: String,
+    val count: Int,
+)
+
+data class AppQuickShortcutInfo(
+    val id: String,
+    val packageName: String,
+    val shortLabel: String,
 )

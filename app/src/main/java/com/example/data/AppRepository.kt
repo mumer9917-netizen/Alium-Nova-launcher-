@@ -7,11 +7,14 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
+import android.content.pm.LauncherApps
 import android.content.pm.PackageManager
+import android.content.pm.ShortcutInfo
 import android.content.res.Resources
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
+import android.graphics.drawable.AdaptiveIconDrawable
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.hardware.camera2.CameraCharacteristics
@@ -20,12 +23,14 @@ import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Environment
+import android.os.Process
 import android.os.StatFs
 import android.provider.Settings
 import android.util.LruCache
 import androidx.annotation.DrawableRes
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import com.example.model.AppQuickShortcutInfo
 import com.example.model.DeviceTelemetry
 import com.example.model.IconPackInfo
 import com.example.model.InstalledAppInfo
@@ -39,10 +44,11 @@ import java.io.InputStreamReader
 class AppRepository(private val context: Context) {
 
     private val pm: PackageManager = context.packageManager
-    private val iconCache = LruCache<String, ImageBitmap>(180)
+    private val iconCache = LruCache<String, ImageBitmap>(220)
     @Volatile private var activeIconPackPackage: String? = null
     @Volatile private var iconPackMap: Map<String, String> = emptyMap()
     @Volatile private var iconPackResources: Resources? = null
+    @Volatile private var perAppCustomIcons: Map<String, String> = emptyMap()
 
     suspend fun loadInstalledApps(): List<InstalledAppInfo> = withContext(Dispatchers.IO) {
         val intent = Intent(Intent.ACTION_MAIN, null).apply {
@@ -65,12 +71,23 @@ class AppRepository(private val context: Context) {
                 val appInfo = activityInfo.applicationInfo
                 val isSystem = (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
                 val label = info.loadLabel(pm)?.toString()?.trim().orEmpty().ifEmpty { pkg }
+                val installedAt = try {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        pm.getPackageInfo(pkg, PackageManager.PackageInfoFlags.of(0)).firstInstallTime
+                    } else {
+                        @Suppress("DEPRECATION")
+                        pm.getPackageInfo(pkg, 0).firstInstallTime
+                    }
+                } catch (_: Exception) {
+                    0L
+                }
                 InstalledAppInfo(
                     packageName = pkg,
                     activityName = activityInfo.name,
                     label = label,
                     category = categorizeApp(appInfo, pkg, label, isSystem),
                     isSystemApp = isSystem,
+                    firstInstallTime = installedAt,
                 )
             }
             .distinctBy { it.componentKey }
@@ -78,12 +95,15 @@ class AppRepository(private val context: Context) {
             .toList()
     }
 
-    suspend fun setIconPack(iconPackPackage: String?) {
-        if (activeIconPackPackage == iconPackPackage) return
+    suspend fun setIconConfig(iconPackPackage: String?, customIcons: Map<String, String>) {
+        if (activeIconPackPackage == iconPackPackage && perAppCustomIcons == customIcons) return
         withContext(Dispatchers.IO) {
-            if (activeIconPackPackage == iconPackPackage) return@withContext
+            if (activeIconPackPackage == iconPackPackage && perAppCustomIcons == customIcons) return@withContext
+            val packChanged = activeIconPackPackage != iconPackPackage
             activeIconPackPackage = iconPackPackage
+            perAppCustomIcons = customIcons
             iconCache.evictAll()
+            if (!packChanged) return@withContext
             if (iconPackPackage.isNullOrBlank()) {
                 iconPackMap = emptyMap()
                 iconPackResources = null
@@ -102,8 +122,18 @@ class AppRepository(private val context: Context) {
 
     suspend fun getAppIcon(packageName: String, activityName: String): ImageBitmap? =
         withContext(Dispatchers.IO) {
-            val cacheKey = "${activeIconPackPackage.orEmpty()}:$packageName/$activityName"
+            val componentKey = "$packageName/$activityName"
+            val customUri = perAppCustomIcons[componentKey]
+            val cacheKey = "${activeIconPackPackage.orEmpty()}:${customUri.orEmpty()}:$componentKey"
             iconCache.get(cacheKey)?.let { return@withContext it }
+
+            if (!customUri.isNullOrBlank()) {
+                val customBmp = decodeUriBitmap(customUri, 192)?.asImageBitmap()
+                if (customBmp != null) {
+                    iconCache.put(cacheKey, customBmp)
+                    return@withContext customBmp
+                }
+            }
 
             val drawable: Drawable? = try {
                 loadFromIconPack(packageName, activityName)
@@ -116,12 +146,95 @@ class AppRepository(private val context: Context) {
                 }
             }
 
-            val bitmap = drawable?.let { drawableToBitmap(it, 144) }?.asImageBitmap()
+            val bitmap = drawable?.let { drawableToBitmap(it, 192) }?.asImageBitmap()
             if (bitmap != null) {
                 iconCache.put(cacheKey, bitmap)
             }
             bitmap
         }
+
+    suspend fun getMonochromeAppIcon(packageName: String, activityName: String): ImageBitmap? =
+        withContext(Dispatchers.IO) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return@withContext null
+            val cacheKey = "mono:$packageName/$activityName"
+            iconCache.get(cacheKey)?.let { return@withContext it }
+            val drawable = try {
+                pm.getActivityIcon(ComponentName(packageName, activityName))
+            } catch (_: Exception) {
+                null
+            }
+            val monoDrawable = (drawable as? AdaptiveIconDrawable)?.monochrome ?: return@withContext null
+            val bitmap = drawableToBitmap(monoDrawable, 192).asImageBitmap()
+            iconCache.put(cacheKey, bitmap)
+            bitmap
+        }
+
+    private fun decodeUriBitmap(uriString: String, targetSize: Int): Bitmap? {
+        return try {
+            val uri = Uri.parse(uriString)
+            val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            context.contentResolver.openInputStream(uri)?.use {
+                BitmapFactory.decodeStream(it, null, boundsOpts)
+            }
+            var sampleSize = 1
+            while ((boundsOpts.outWidth / sampleSize) > targetSize * 2 &&
+                (boundsOpts.outHeight / sampleSize) > targetSize * 2
+            ) {
+                sampleSize *= 2
+            }
+            val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            val raw = context.contentResolver.openInputStream(uri)?.use {
+                BitmapFactory.decodeStream(it, null, decodeOpts)
+            } ?: return null
+            Bitmap.createScaledBitmap(raw, targetSize, targetSize, true)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    suspend fun loadAppQuickShortcuts(packageName: String): List<AppQuickShortcutInfo> =
+        withContext(Dispatchers.IO) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N_MR1) return@withContext emptyList()
+            try {
+                val launcherApps = context.getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps
+                    ?: return@withContext emptyList()
+                if (!launcherApps.hasShortcutHostPermission()) return@withContext emptyList()
+                val query = LauncherApps.ShortcutQuery().apply {
+                    setPackage(packageName)
+                    setQueryFlags(
+                        LauncherApps.ShortcutQuery.FLAG_MATCH_DYNAMIC or
+                            LauncherApps.ShortcutQuery.FLAG_MATCH_MANIFEST or
+                            LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED,
+                    )
+                }
+                val shortcuts: List<ShortcutInfo> = launcherApps.getShortcuts(query, Process.myUserHandle())
+                    ?: return@withContext emptyList()
+                shortcuts
+                    .filter { it.isEnabled }
+                    .take(4)
+                    .map { s ->
+                        AppQuickShortcutInfo(
+                            id = s.id,
+                            packageName = s.`package`,
+                            shortLabel = (s.shortLabel ?: s.longLabel ?: s.id).toString(),
+                        )
+                    }
+            } catch (_: Exception) {
+                emptyList()
+            }
+        }
+
+    fun launchAppShortcut(packageName: String, shortcutId: String): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N_MR1) return false
+        return try {
+            val launcherApps = context.getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps
+                ?: return false
+            launcherApps.startShortcut(packageName, shortcutId, null, null, Process.myUserHandle())
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
 
     private fun loadFromIconPack(packageName: String, activityName: String): Drawable? {
         val packPkg = activeIconPackPackage ?: return null
@@ -161,7 +274,6 @@ class AppRepository(private val context: Context) {
                 eventType = parser.next()
             }
         } catch (_: Exception) {
-            // Icon pack may use non-standard manifest or asset structure
         }
         return result
     }

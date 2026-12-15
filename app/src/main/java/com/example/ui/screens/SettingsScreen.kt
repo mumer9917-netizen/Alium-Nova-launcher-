@@ -60,6 +60,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.BuildConfig
 import com.example.model.ClockStyle
 import com.example.model.DockStyle
 import com.example.model.DrawerLayoutMode
@@ -67,6 +68,7 @@ import com.example.model.FolderStyle
 import com.example.model.GestureAction
 import com.example.model.LauncherFontStyle
 import com.example.model.LauncherSettings
+import com.example.model.NotificationBadgeStyle
 import com.example.model.TransitionEffect
 import com.example.service.AliumAccessibilityService
 import com.example.service.AliumNotificationListenerService
@@ -152,7 +154,7 @@ fun SettingsScreen(
                 Text("Alium Settings", style = MaterialTheme.typography.titleLarge)
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    "Alium Nova Launcher v1.0",
+                    "Alium Nova Launcher v${BuildConfig.VERSION_NAME}",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -295,6 +297,20 @@ fun SettingsScreen(
                         checked = settings.showDesktopLabels,
                         onCheckedChange = { v -> onUpdateSettings { it.copy(showDesktopLabels = v) } },
                     )
+                    SettingsCycleRow(
+                        title = "Default Home Page",
+                        value = "Page ${settings.defaultHomePageIndex.coerceIn(0, (settings.desktopPageCount - 1).coerceAtLeast(0)) + 1} of ${settings.desktopPageCount}",
+                        onClick = {
+                            val maxPages = settings.desktopPageCount.coerceAtLeast(1)
+                            val next = (settings.defaultHomePageIndex + 1) % maxPages
+                            onUpdateSettings { it.copy(defaultHomePageIndex = next) }
+                        },
+                    )
+                    SettingsToggleRow(
+                        title = "Infinite Desktop Page Loop",
+                        checked = settings.infiniteDesktopLoop,
+                        onCheckedChange = { v -> onUpdateSettings { it.copy(infiniteDesktopLoop = v) } },
+                    )
                 }
             }
 
@@ -304,6 +320,15 @@ fun SettingsScreen(
                         title = "Show Unread Notification Badges",
                         checked = settings.showNotificationDots,
                         onCheckedChange = { v -> onUpdateSettings { it.copy(showNotificationDots = v) } },
+                    )
+                    SettingsCycleRow(
+                        title = "Notification Badge Style",
+                        value = settings.notificationBadgeStyle.title,
+                        onClick = {
+                            val entries = NotificationBadgeStyle.entries
+                            val next = entries[(entries.indexOf(settings.notificationBadgeStyle) + 1) % entries.size]
+                            onUpdateSettings { it.copy(notificationBadgeStyle = next) }
+                        },
                     )
                     SettingsCycleRow(
                         title = "Notification Access Permission",
@@ -347,6 +372,11 @@ fun SettingsScreen(
                         },
                     )
                     SettingsToggleRow(
+                        title = "Auto-Focus Search on Drawer Open",
+                        checked = settings.autoOpenDrawerSearch,
+                        onCheckedChange = { v -> onUpdateSettings { it.copy(autoOpenDrawerSearch = v) } },
+                    )
+                    SettingsToggleRow(
                         title = "Show Frequent Apps Row",
                         checked = settings.showFrequentInDrawer,
                         onCheckedChange = { v -> onUpdateSettings { it.copy(showFrequentInDrawer = v) } },
@@ -385,11 +415,19 @@ fun SettingsScreen(
                         },
                     )
                     SettingsCycleRow(
-                        title = "Dock App Slots",
+                        title = "Dock App Slots per Page",
                         value = "${settings.dockSlotCount} icons",
                         onClick = {
                             val next = if (settings.dockSlotCount >= 5) 4 else 5
                             onUpdateSettings { it.copy(dockSlotCount = next) }
+                        },
+                    )
+                    SettingsCycleRow(
+                        title = "Dock Pages (Swipeable)",
+                        value = "${settings.dockPagesCount} ${if (settings.dockPagesCount == 1) "page" else "pages"}",
+                        onClick = {
+                            val next = (settings.dockPagesCount % 3) + 1
+                            onUpdateSettings { it.copy(dockPagesCount = next) }
                         },
                     )
                     SettingsToggleRow(

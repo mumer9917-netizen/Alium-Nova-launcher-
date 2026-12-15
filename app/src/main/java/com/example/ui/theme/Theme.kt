@@ -119,6 +119,102 @@ fun AliumNovaTheme(
             surfaceVariant = Color(0xFF1D1D33),
             onSurfaceVariant = NovaMuted,
         )
+        LauncherThemePreset.OBSIDIAN_CRIMSON -> darkColorScheme(
+            primary = CrimsonRed,
+            onPrimary = Color.White,
+            secondary = CrimsonOrange,
+            onSecondary = CrimsonPitch,
+            background = CrimsonPitch,
+            onBackground = NovaOnDark,
+            surface = CrimsonSurface,
+            onSurface = NovaOnDark,
+            surfaceVariant = Color(0xFF2C1720),
+            onSurfaceVariant = Color(0xFFFDA4AF),
+        )
+        LauncherThemePreset.ROYAL_AMETHYST -> darkColorScheme(
+            primary = AmethystLavender,
+            onPrimary = AmethystDeep,
+            secondary = AmethystPink,
+            onSecondary = AmethystDeep,
+            background = AmethystDeep,
+            onBackground = NovaOnDark,
+            surface = AmethystSurface,
+            onSurface = NovaOnDark,
+            surfaceVariant = Color(0xFF332054),
+            onSurfaceVariant = Color(0xFFE9D5FF),
+        )
+        LauncherThemePreset.ARCTIC_FROST -> lightColorScheme(
+            primary = ArcticBlue,
+            onPrimary = Color.White,
+            secondary = ArcticTeal,
+            onSecondary = Color.White,
+            background = ArcticBg,
+            onBackground = MinimalOnLight,
+            surface = ArcticSurface,
+            onSurface = MinimalOnLight,
+            surfaceVariant = Color(0xFFDCEAFE),
+            onSurfaceVariant = MinimalMuted,
+        )
+        LauncherThemePreset.SAKURA_GLOW -> lightColorScheme(
+            primary = SakuraRose,
+            onPrimary = Color.White,
+            secondary = SakuraBlush,
+            onSecondary = Color.White,
+            background = SakuraBg,
+            onBackground = MinimalOnLight,
+            surface = SakuraSurface,
+            onSurface = MinimalOnLight,
+            surfaceVariant = Color(0xFFFFE4E6),
+            onSurfaceVariant = Color(0xFF881337),
+        )
+        LauncherThemePreset.NORDIC_FOREST -> darkColorScheme(
+            primary = ForestSage,
+            onPrimary = ForestDeep,
+            secondary = ForestCream,
+            onSecondary = ForestDeep,
+            background = ForestDeep,
+            onBackground = NovaOnDark,
+            surface = ForestSurface,
+            onSurface = NovaOnDark,
+            surfaceVariant = Color(0xFF203B2C),
+            onSurfaceVariant = Color(0xFFD9F99D),
+        )
+        LauncherThemePreset.SYNTHWAVE_84 -> darkColorScheme(
+            primary = SynthMagenta,
+            onPrimary = Color.White,
+            secondary = SynthGold,
+            onSecondary = SynthDeep,
+            background = SynthDeep,
+            onBackground = NovaOnDark,
+            surface = SynthSurface,
+            onSurface = NovaOnDark,
+            surfaceVariant = Color(0xFF361B66),
+            onSurfaceVariant = Color(0xFFF9A8D4),
+        )
+        LauncherThemePreset.NOTHING_MONO -> darkColorScheme(
+            primary = MonoWhite,
+            onPrimary = MonoBlack,
+            secondary = MonoSilver,
+            onSecondary = MonoBlack,
+            background = MonoBlack,
+            onBackground = MonoWhite,
+            surface = MonoSurface,
+            onSurface = MonoWhite,
+            surfaceVariant = Color(0xFF242424),
+            onSurfaceVariant = MonoSilver,
+        )
+        LauncherThemePreset.DESERT_SOLARIS -> darkColorScheme(
+            primary = SolarisAmber,
+            onPrimary = SolarisDeep,
+            secondary = SolarisTerracotta,
+            onSecondary = Color.White,
+            background = SolarisDeep,
+            onBackground = NovaOnDark,
+            surface = SolarisSurface,
+            onSurface = NovaOnDark,
+            surfaceVariant = Color(0xFF42281A),
+            onSurfaceVariant = Color(0xFFFDE68A),
+        )
         LauncherThemePreset.DIY_CUSTOM -> if (diyTheme.isDark) {
             darkColorScheme(
                 primary = diyPrimary,
@@ -202,6 +298,78 @@ fun AliumNovaTheme(
             isDark = true,
             dockBackground = CyberSurface.copy(alpha = 0.78f),
             iconLabelShadow = Color.Black.copy(alpha = 0.9f),
+        )
+        LauncherThemePreset.OBSIDIAN_CRIMSON -> AliumTokens(
+            accentPrimary = CrimsonRed,
+            accentSecondary = CrimsonOrange,
+            glassSurface = CrimsonSurface.copy(alpha = 0.78f),
+            glassBorder = CrimsonRed.copy(alpha = 0.32f),
+            isDark = true,
+            dockBackground = CrimsonSurface.copy(alpha = 0.76f),
+            iconLabelShadow = Color.Black.copy(alpha = 0.9f),
+        )
+        LauncherThemePreset.ROYAL_AMETHYST -> AliumTokens(
+            accentPrimary = AmethystLavender,
+            accentSecondary = AmethystPink,
+            glassSurface = AmethystSurface.copy(alpha = 0.76f),
+            glassBorder = AmethystLavender.copy(alpha = 0.30f),
+            isDark = true,
+            dockBackground = AmethystSurface.copy(alpha = 0.74f),
+            iconLabelShadow = Color.Black.copy(alpha = 0.85f),
+        )
+        LauncherThemePreset.ARCTIC_FROST -> AliumTokens(
+            accentPrimary = ArcticBlue,
+            accentSecondary = ArcticTeal,
+            glassSurface = ArcticSurface.copy(alpha = 0.86f),
+            glassBorder = ArcticBlue.copy(alpha = 0.22f),
+            isDark = false,
+            dockBackground = ArcticSurface.copy(alpha = 0.84f),
+            iconLabelShadow = Color.Black.copy(alpha = 0.6f),
+        )
+        LauncherThemePreset.SAKURA_GLOW -> AliumTokens(
+            accentPrimary = SakuraRose,
+            accentSecondary = SakuraBlush,
+            glassSurface = SakuraSurface.copy(alpha = 0.88f),
+            glassBorder = SakuraRose.copy(alpha = 0.20f),
+            isDark = false,
+            dockBackground = SakuraSurface.copy(alpha = 0.85f),
+            iconLabelShadow = Color.Black.copy(alpha = 0.55f),
+        )
+        LauncherThemePreset.NORDIC_FOREST -> AliumTokens(
+            accentPrimary = ForestSage,
+            accentSecondary = ForestCream,
+            glassSurface = ForestSurface.copy(alpha = 0.78f),
+            glassBorder = ForestSage.copy(alpha = 0.28f),
+            isDark = true,
+            dockBackground = ForestSurface.copy(alpha = 0.75f),
+            iconLabelShadow = Color.Black.copy(alpha = 0.85f),
+        )
+        LauncherThemePreset.SYNTHWAVE_84 -> AliumTokens(
+            accentPrimary = SynthMagenta,
+            accentSecondary = SynthGold,
+            glassSurface = SynthSurface.copy(alpha = 0.76f),
+            glassBorder = SynthMagenta.copy(alpha = 0.35f),
+            isDark = true,
+            dockBackground = SynthSurface.copy(alpha = 0.75f),
+            iconLabelShadow = Color.Black.copy(alpha = 0.9f),
+        )
+        LauncherThemePreset.NOTHING_MONO -> AliumTokens(
+            accentPrimary = MonoWhite,
+            accentSecondary = MonoSilver,
+            glassSurface = MonoSurface.copy(alpha = 0.82f),
+            glassBorder = MonoWhite.copy(alpha = 0.24f),
+            isDark = true,
+            dockBackground = MonoSurface.copy(alpha = 0.80f),
+            iconLabelShadow = Color.Black.copy(alpha = 0.9f),
+        )
+        LauncherThemePreset.DESERT_SOLARIS -> AliumTokens(
+            accentPrimary = SolarisAmber,
+            accentSecondary = SolarisTerracotta,
+            glassSurface = SolarisSurface.copy(alpha = 0.78f),
+            glassBorder = SolarisAmber.copy(alpha = 0.30f),
+            isDark = true,
+            dockBackground = SolarisSurface.copy(alpha = 0.76f),
+            iconLabelShadow = Color.Black.copy(alpha = 0.85f),
         )
         LauncherThemePreset.DIY_CUSTOM -> AliumTokens(
             accentPrimary = diyPrimary,

@@ -82,7 +82,9 @@ import com.example.model.LauncherFontStyle
 import com.example.model.LauncherSettings
 import com.example.model.LauncherThemePreset
 import com.example.model.LiveWallpaperEffect
+import com.example.model.NotificationBadgeStyle
 import com.example.ui.components.AppIconTile
+import com.example.ui.components.ProceduralWallpaperCanvas
 import com.example.ui.components.iconShapeFor
 import com.example.ui.theme.LocalAliumTokens
 import com.example.viewmodel.LauncherUiState
@@ -188,8 +190,8 @@ fun ThemesAndIconsScreen(
                 ) {
                     items(LauncherThemePreset.entries, key = { it.name }) { preset ->
                         val active = settings.themePreset == preset
-                        val wallRes = BUILT_IN_WALLPAPERS.firstOrNull { it.id == preset.wallpaperId }?.resId
-                            ?: BUILT_IN_WALLPAPERS.first().resId
+                        val builtInWall = BUILT_IN_WALLPAPERS.firstOrNull { it.id == preset.wallpaperId }
+                            ?: BUILT_IN_WALLPAPERS.first()
                         val title = if (preset == LauncherThemePreset.DIY_CUSTOM) settings.diyTheme.themeName else preset.title
                         Column(
                             modifier = Modifier
@@ -213,18 +215,31 @@ fun ThemesAndIconsScreen(
                                     .height(140.dp)
                                     .clip(RoundedCornerShape(16.dp)),
                             ) {
-                                Image(
-                                    painter = painterResource(id = wallRes),
-                                    contentDescription = title,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize(),
-                                )
+                                if (preset == LauncherThemePreset.DIY_CUSTOM) {
+                                    ProceduralWallpaperCanvas(
+                                        colors = listOf(
+                                            Color(settings.diyTheme.primaryColorHex),
+                                            Color(settings.diyTheme.secondaryColorHex),
+                                            if (settings.diyTheme.isDark) Color(0xFF0A0E17) else Color(0xFFF4F7FB),
+                                        ),
+                                        styleIndex = settings.diyTheme.gradientStyleIndex,
+                                    )
+                                } else if (builtInWall.gradientColors != null) {
+                                    ProceduralWallpaperCanvas(colors = builtInWall.gradientColors)
+                                } else {
+                                    Image(
+                                        painter = painterResource(id = builtInWall.resId),
+                                        contentDescription = title,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                }
                                 Box(
                                     modifier = Modifier
                                         .fillMaxSize()
                                         .background(
                                             Brush.verticalGradient(
-                                                listOf(Color.Transparent, preset.previewBackground.copy(alpha = 0.85f)),
+                                                listOf(Color.Transparent, preset.previewBackground.copy(alpha = 0.80f)),
                                             ),
                                         ),
                                 )
@@ -269,11 +284,18 @@ fun ThemesAndIconsScreen(
                                 }
                             }
                             Spacer(modifier = Modifier.height(10.dp))
-                            Text(title, style = MaterialTheme.typography.titleMedium)
                             Text(
-                                preset.subtitle,
+                                text = title,
+                                style = MaterialTheme.typography.titleMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = preset.subtitle,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
@@ -302,7 +324,9 @@ fun ThemesAndIconsScreen(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceEvenly,
                             ) {
-                                previewApps.forEach { app ->
+                                previewApps.forEachIndexed { idx, app ->
+                                    val previewUnread = (state.unreadBadgeCounts[app.packageName] ?: 0)
+                                        .let { if (it > 0) it else if (idx == 0) 14 else if (idx == 1) 128 else 0 }
                                     AppIconTile(
                                         app = app,
                                         iconSize = settings.iconSizeDp.dp,
@@ -310,7 +334,8 @@ fun ThemesAndIconsScreen(
                                         frameStyle = settings.iconFrame,
                                         showLabel = settings.showDesktopLabels,
                                         showNotificationDot = settings.showNotificationDots,
-                                        unreadCount = state.unreadBadgeCounts[app.packageName] ?: 0,
+                                        badgeStyle = settings.notificationBadgeStyle,
+                                        unreadCount = previewUnread,
                                         labelSizeSp = settings.labelSizeSp,
                                         loadIcon = loadIcon,
                                         onClick = {},
@@ -321,6 +346,39 @@ fun ThemesAndIconsScreen(
                                 }
                                 repeat((4 - previewApps.size).coerceAtLeast(0)) {
                                     Spacer(modifier = Modifier.weight(1f))
+                                }
+                            }
+                        }
+                    }
+
+                    item {
+                        Text("Notification Badge Style", style = MaterialTheme.typography.titleMedium)
+                        Spacer(modifier = Modifier.height(10.dp))
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            items(NotificationBadgeStyle.entries) { style ->
+                                val selected = settings.notificationBadgeStyle == style
+                                Column(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(
+                                            if (selected) tokens.accentPrimary.copy(alpha = 0.2f)
+                                            else MaterialTheme.colorScheme.surface,
+                                        )
+                                        .border(
+                                            1.dp,
+                                            if (selected) tokens.accentPrimary else tokens.glassBorder,
+                                            RoundedCornerShape(16.dp),
+                                        )
+                                        .clickable { onUpdateSettings { it.copy(notificationBadgeStyle = style) } }
+                                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                                ) {
+                                    Text(
+                                        style.title,
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        ),
+                                        color = if (selected) tokens.accentPrimary else MaterialTheme.colorScheme.onSurface,
+                                    )
                                 }
                             }
                         }
@@ -596,20 +654,21 @@ fun ThemesAndIconsScreen(
                     }
 
                     item {
-                        Text("Built-in Alium HD Wallpapers", style = MaterialTheme.typography.titleMedium)
+                        Text("Built-in Alium HD & Gradient Wallpapers", style = MaterialTheme.typography.titleMedium)
                     }
 
                     item {
-                        Row(
+                        LazyRow(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            BUILT_IN_WALLPAPERS.forEach { wall ->
+                            items(BUILT_IN_WALLPAPERS, key = { it.id }) { wall ->
                                 val selected = settings.liveWallpaperEffect == LiveWallpaperEffect.NONE &&
                                     settings.customWallpaperUri == null &&
+                                    !settings.diyTheme.useCustomGradientWallpaper &&
                                     settings.wallpaperId == wall.id
                                 Column(
-                                    modifier = Modifier.weight(1f),
+                                    modifier = Modifier.width(96.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                 ) {
                                     Box(
@@ -624,12 +683,16 @@ fun ThemesAndIconsScreen(
                                             )
                                             .clickable { onSelectBuiltInWallpaper(wall.id) },
                                     ) {
-                                        Image(
-                                            painter = painterResource(id = wall.resId),
-                                            contentDescription = wall.title,
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier.fillMaxSize(),
-                                        )
+                                        if (wall.gradientColors != null) {
+                                            ProceduralWallpaperCanvas(colors = wall.gradientColors)
+                                        } else {
+                                            Image(
+                                                painter = painterResource(id = wall.resId),
+                                                contentDescription = wall.title,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize(),
+                                            )
+                                        }
                                         if (selected) {
                                             Box(
                                                 modifier = Modifier
@@ -704,11 +767,19 @@ private fun DiyThemeStudioTab(
     var primaryHex by remember(settings.diyTheme.primaryColorHex) { mutableLongStateOf(settings.diyTheme.primaryColorHex) }
     var secondaryHex by remember(settings.diyTheme.secondaryColorHex) { mutableLongStateOf(settings.diyTheme.secondaryColorHex) }
     var isDark by remember(settings.diyTheme.isDark) { mutableStateOf(settings.diyTheme.isDark) }
+    var useGradientWallpaper by remember(settings.diyTheme.useCustomGradientWallpaper) {
+        mutableStateOf(settings.diyTheme.useCustomGradientWallpaper)
+    }
+    var gradientStyleIndex by remember(settings.diyTheme.gradientStyleIndex) {
+        mutableIntStateOf(settings.diyTheme.gradientStyleIndex)
+    }
 
     val colorSwatches = listOf(
         0xFF00E5FF, 0xFF38BDF8, 0xFF8B5CF6, 0xFFEC4899,
         0xFFF5C451, 0xFF34D399, 0xFFFB7185, 0xFF2563EB,
+        0xFFFF6B35, 0xFF10B981, 0xFFE11D48, 0xFFA855F7,
     )
+    val gradientStyles = listOf("Diagonal", "Radial", "Silk")
 
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
@@ -716,12 +787,54 @@ private fun DiyThemeStudioTab(
         modifier = Modifier.fillMaxSize(),
     ) {
         item {
-            Text("DIY Theme Builder", style = MaterialTheme.typography.titleLarge)
+            Text("DIY Theme & Gradient Studio", style = MaterialTheme.typography.titleLarge)
             Text(
-                "Create your own custom Alium Nova color & typography theme",
+                "Create your own Alium Nova color, gradient backdrop & typography theme",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+        }
+
+        item {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(108.dp)
+                    .clip(RoundedCornerShape(20.dp))
+                    .border(1.dp, tokens.glassBorder, RoundedCornerShape(20.dp)),
+            ) {
+                val baseBg = if (isDark) Color(0xFF0A0E17) else Color(0xFFF4F7FB)
+                ProceduralWallpaperCanvas(
+                    colors = listOf(Color(primaryHex), Color(secondaryHex), baseBg),
+                    styleIndex = gradientStyleIndex,
+                )
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(22.dp)
+                            .clip(CircleShape)
+                            .background(Color(primaryHex)),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Box(
+                        modifier = Modifier
+                            .size(22.dp)
+                            .clip(CircleShape)
+                            .background(Color(secondaryHex)),
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(
+                        text = themeName.ifBlank { "My Nova Style" },
+                        style = MaterialTheme.typography.titleMedium,
+                        color = if (isDark) Color.White else Color(0xFF0F172A),
+                    )
+                }
+            }
         }
 
         item {
@@ -777,19 +890,63 @@ private fun DiyThemeStudioTab(
         }
 
         item {
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 56.dp)
-                    .clip(RoundedCornerShape(16.dp))
+                    .clip(RoundedCornerShape(18.dp))
                     .background(MaterialTheme.colorScheme.surface)
-                    .clickable { isDark = !isDark }
                     .padding(horizontal = 16.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("Dark Surface Mode", style = MaterialTheme.typography.titleMedium)
-                Switch(checked = isDark, onCheckedChange = { isDark = it })
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .clickable { isDark = !isDark },
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Dark Surface Mode", style = MaterialTheme.typography.titleMedium)
+                    Switch(checked = isDark, onCheckedChange = { isDark = it })
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .clickable { useGradientWallpaper = !useGradientWallpaper },
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Use Custom Gradient Wallpaper", style = MaterialTheme.typography.titleMedium)
+                    Switch(checked = useGradientWallpaper, onCheckedChange = { useGradientWallpaper = it })
+                }
+                if (useGradientWallpaper) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        gradientStyles.forEachIndexed { idx, label ->
+                            val selected = gradientStyleIndex == idx
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 40.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(
+                                        if (selected) tokens.accentPrimary.copy(alpha = 0.2f)
+                                        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                    )
+                                    .border(
+                                        1.dp,
+                                        if (selected) tokens.accentPrimary else tokens.glassBorder,
+                                        RoundedCornerShape(12.dp),
+                                    )
+                                    .clickable { gradientStyleIndex = idx },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(label, style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+                }
             }
         }
 
@@ -868,6 +1025,8 @@ private fun DiyThemeStudioTab(
                             primaryColorHex = primaryHex,
                             secondaryColorHex = secondaryHex,
                             isDark = isDark,
+                            useCustomGradientWallpaper = useGradientWallpaper,
+                            gradientStyleIndex = gradientStyleIndex,
                         ),
                     )
                 },
