@@ -18,7 +18,14 @@ fun Modifier.pagerTransitionEffect(
     val pageOffset = ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction)
     val absOffset = pageOffset.absoluteValue.coerceIn(0f, 1f)
     val eased = FastOutSlowInEasing.transform(absOffset)
-    cameraDistance = 30f * density
+    if (!gentleUtilityPage && (
+            effect == TransitionEffect.CUBE_3D ||
+                effect == TransitionEffect.CAROUSEL_3D ||
+                effect == TransitionEffect.CARD_FLIP
+            )
+    ) {
+        cameraDistance = 30f * density
+    }
 
     if (gentleUtilityPage) {
         alpha = (1f - eased * 0.25f).coerceIn(0f, 1f)
@@ -97,14 +104,6 @@ fun Modifier.pagerTransitionEffect(
                 scaleX = scale
                 scaleY = scale
             }
-        }
-
-        TransitionEffect.PARALLAX_GLIDE -> {
-            translationX = size.width * pageOffset * 0.18f
-            val scale = 1f - eased * 0.06f
-            scaleX = scale
-            scaleY = scale
-            alpha = 1f - eased * 0.22f
         }
     }
 }

@@ -3,6 +3,7 @@ package com.example.ui.screens
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -38,9 +40,7 @@ import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
@@ -57,11 +57,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
+import com.example.R
 import com.example.model.ClockStyle
 import com.example.model.DockStyle
 import com.example.model.DrawerLayoutMode
@@ -73,10 +77,18 @@ import com.example.model.NotificationBadgeStyle
 import com.example.model.TransitionEffect
 import com.example.service.AliumAccessibilityService
 import com.example.service.AliumNotificationListenerService
+import com.example.ui.components.LiquidGlassCard
+import com.example.ui.components.LiquidGlassIconButton
+import com.example.ui.components.LiquidGlassPillButton
+import com.example.ui.components.LiquidGlassVariant
+import com.example.ui.components.liquidGlassSurface
 import com.example.ui.theme.LocalAliumTokens
 import com.example.viewmodel.LauncherDestination
+import android.util.Log
 import com.example.viewmodel.LauncherUiState
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun SettingsScreen(
@@ -108,11 +120,14 @@ fun SettingsScreen(
             scope.launch {
                 try {
                     val json = onExportBackupJson()
-                    context.contentResolver.openOutputStream(uri)?.use { out ->
-                        out.write(json.toByteArray())
+                    withContext(Dispatchers.IO) {
+                        context.contentResolver.openOutputStream(uri)?.use { out ->
+                            out.write(json.toByteArray())
+                        } ?: throw IllegalStateException("Unable to open backup output stream")
                     }
                     onShowMessage("Backup exported successfully")
-                } catch (_: Exception) {
+                } catch (e: Exception) {
+                    Log.w("SettingsScreen", "Failed to write backup file $uri", e)
                     onShowMessage("Failed to write backup file")
                 }
             }
@@ -123,13 +138,20 @@ fun SettingsScreen(
         contract = ActivityResultContracts.OpenDocument(),
     ) { uri ->
         if (uri != null) {
-            try {
-                val json = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-                if (!json.isNullOrBlank()) {
-                    onImportBackupJson(json)
+            scope.launch {
+                try {
+                    val json = withContext(Dispatchers.IO) {
+                        context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                    }
+                    when {
+                        json == null -> onShowMessage("Could not read backup file")
+                        json.isBlank() -> onShowMessage("Backup file is empty")
+                        else -> onImportBackupJson(json)
+                    }
+                } catch (e: Exception) {
+                    Log.w("SettingsScreen", "Failed to read backup file $uri", e)
+                    onShowMessage("Could not read backup file")
                 }
-            } catch (_: Exception) {
-                onShowMessage("Could not read backup file")
             }
         }
     }
@@ -148,16 +170,39 @@ fun SettingsScreen(
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
-            }
+            LiquidGlassIconButton(
+                onClick = onBack,
+                icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                contentDescription = "Back",
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Image(
+                painter = painterResource(id = R.drawable.alium_minimal_logo_1797411313404),
+                contentDescription = "Alium Nova logo",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .size(40.dp)
+                    .liquidGlassSurface(
+                        shape = RoundedCornerShape(12.dp),
+                        variant = LiquidGlassVariant.CLEAR_GLASS,
+                        elevation = 4.dp,
+                    ),
+            )
+            Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text("Alium Settings", style = MaterialTheme.typography.titleLarge)
+                Text(
+                    "Alium Settings",
+                    style = MaterialTheme.typography.titleLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     "Alium Nova Launcher v${BuildConfig.VERSION_NAME}",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
@@ -168,44 +213,46 @@ fun SettingsScreen(
             modifier = Modifier.fillMaxSize(),
         ) {
             item {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(22.dp))
-                        .background(
-                            if (state.isDefaultLauncher) tokens.accentPrimary.copy(alpha = 0.14f)
-                            else MaterialTheme.colorScheme.surface,
-                        )
-                        .border(1.dp, tokens.glassBorder, RoundedCornerShape(22.dp))
-                        .padding(16.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
+                LiquidGlassCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(24.dp),
+                    variant = if (state.isDefaultLauncher) LiquidGlassVariant.ACCENT_TINT else LiquidGlassVariant.CLEAR_GLASS,
+                    elevation = 8.dp,
+                    contentPadding = PaddingValues(16.dp),
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                        Icon(
-                            imageVector = if (state.isDefaultLauncher) Icons.Rounded.CheckCircle else Icons.Rounded.Home,
-                            contentDescription = null,
-                            tint = tokens.accentPrimary,
-                        )
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column {
-                            Text(
-                                text = if (state.isDefaultLauncher) "Default Home Active" else "Set as Default Launcher",
-                                style = MaterialTheme.typography.titleMedium,
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                            Icon(
+                                imageVector = if (state.isDefaultLauncher) Icons.Rounded.CheckCircle else Icons.Rounded.Home,
+                                contentDescription = null,
+                                tint = tokens.accentPrimary,
                             )
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Text(
-                                text = if (state.isDefaultLauncher) "Alium Nova handles your Home screen"
-                                else "Tap Enable to make Alium Nova your home screen",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column {
+                                Text(
+                                    text = if (state.isDefaultLauncher) "Default Home Active" else "Set as Default Launcher",
+                                    style = MaterialTheme.typography.titleMedium,
+                                )
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = if (state.isDefaultLauncher) "Alium Nova handles your Home screen"
+                                    else "Tap Enable to make Alium Nova your home screen",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
-                    }
-                    if (!state.isDefaultLauncher) {
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Button(onClick = onRequestSetDefaultLauncher) {
-                            Text("Enable", maxLines = 1)
+                        if (!state.isDefaultLauncher) {
+                            Spacer(modifier = Modifier.width(12.dp))
+                            LiquidGlassPillButton(
+                                text = "Enable",
+                                onClick = onRequestSetDefaultLauncher,
+                                variant = LiquidGlassVariant.PRIMARY,
+                            )
                         }
                     }
                 }
@@ -214,7 +261,7 @@ fun SettingsScreen(
             item {
                 SettingsActionCard(
                     icon = Icons.Rounded.Palette,
-                    title = "Themes, DIY Studio, Icons & Live Wallpapers",
+                    title = "Themes, DIY Studio, Icons & Wallpapers",
                     subtitle = "${settings.themePreset.title} • ${settings.iconShape.title} • ${settings.fontStyle.title}",
                     onClick = { onNavigate(LauncherDestination.THEMES_AND_ICONS) },
                 )
@@ -600,41 +647,45 @@ private fun SettingsActionCard(
     onClick: () -> Unit,
 ) {
     val tokens = LocalAliumTokens.current
-    Row(
+    LiquidGlassCard(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 64.dp)
-            .clip(RoundedCornerShape(20.dp))
-            .background(MaterialTheme.colorScheme.surface)
-            .border(1.dp, tokens.glassBorder, RoundedCornerShape(20.dp))
-            .clickable(onClick = onClick)
-            .padding(16.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .heightIn(min = 64.dp),
+        shape = RoundedCornerShape(22.dp),
+        variant = LiquidGlassVariant.CLEAR_GLASS,
+        elevation = 6.dp,
+        contentPadding = PaddingValues(16.dp),
+        onClick = onClick,
     ) {
-        Icon(icon, contentDescription = null, tint = tokens.accentPrimary)
-        Spacer(modifier = Modifier.width(14.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                subtitle,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(icon, contentDescription = null, tint = tokens.accentPrimary)
+            Spacer(modifier = Modifier.width(14.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    subtitle,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(modifier = Modifier.width(10.dp))
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        Spacer(modifier = Modifier.width(10.dp))
-        Icon(
-            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
     }
 }
 
@@ -645,13 +696,12 @@ private fun SettingsGroupCard(
     content: @Composable () -> Unit,
 ) {
     val tokens = LocalAliumTokens.current
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(22.dp))
-            .background(MaterialTheme.colorScheme.surface)
-            .border(1.dp, tokens.glassBorder, RoundedCornerShape(22.dp))
-            .padding(16.dp),
+    LiquidGlassCard(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        variant = LiquidGlassVariant.CLEAR_GLASS,
+        elevation = 6.dp,
+        contentPadding = PaddingValues(16.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(icon, contentDescription = null, tint = tokens.accentPrimary)
@@ -694,11 +744,15 @@ private fun SettingsCycleRow(
             color = tokens.accentPrimary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.End,
             modifier = Modifier
                 .widthIn(max = 160.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(tokens.accentPrimary.copy(alpha = 0.12f))
-                .padding(horizontal = 10.dp, vertical = 5.dp),
+                .liquidGlassSurface(
+                    shape = RoundedCornerShape(50),
+                    variant = LiquidGlassVariant.ACCENT_TINT,
+                    elevation = 2.dp,
+                )
+                .padding(horizontal = 12.dp, vertical = 5.dp),
         )
     }
 }
@@ -722,6 +776,8 @@ private fun SettingsToggleRow(
         Text(
             text = title,
             style = MaterialTheme.typography.bodyLarge,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
         Spacer(modifier = Modifier.width(12.dp))

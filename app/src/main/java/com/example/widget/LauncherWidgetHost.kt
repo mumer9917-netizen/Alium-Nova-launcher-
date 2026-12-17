@@ -1,5 +1,6 @@
 package com.example.widget
 
+import android.app.Activity
 import android.appwidget.AppWidgetHost
 import android.appwidget.AppWidgetHostView
 import android.appwidget.AppWidgetManager
@@ -7,6 +8,7 @@ import android.appwidget.AppWidgetProviderInfo
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.util.Log
 import com.example.model.SystemWidgetProviderInfo
 
 class LauncherWidgetHost(private val context: Context) {
@@ -58,6 +60,30 @@ class LauncherWidgetHost(private val context: Context) {
         return try {
             appWidgetManager.bindAppWidgetIdIfAllowed(appWidgetId, provider)
         } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun getConfigureComponent(appWidgetId: Int): ComponentName? {
+        return try {
+            appWidgetManager.getAppWidgetInfo(appWidgetId)?.configure
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun startConfigureActivity(activity: Activity, appWidgetId: Int, requestCode: Int): Boolean {
+        return try {
+            appWidgetHost.startAppWidgetConfigureActivityForResult(
+                activity,
+                appWidgetId,
+                0,
+                requestCode,
+                null,
+            )
+            true
+        } catch (e: Exception) {
+            Log.w("LauncherWidgetHost", "Failed launching widget configure activity for $appWidgetId", e)
             false
         }
     }

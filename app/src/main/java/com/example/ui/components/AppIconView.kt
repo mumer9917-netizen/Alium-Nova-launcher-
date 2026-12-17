@@ -32,6 +32,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -46,6 +47,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -67,7 +69,10 @@ import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 
+val LocalIconCacheVersion = compositionLocalOf { 0 }
+
 fun iconShapeFor(style: IconShapeStyle): Shape = when (style) {
+    IconShapeStyle.NATIVE -> RectangleShape
     IconShapeStyle.SQUIRCLE -> RoundedCornerShape(30)
     IconShapeStyle.CIRCLE -> CircleShape
     IconShapeStyle.ROUNDED_SQUARE -> RoundedCornerShape(18)
@@ -126,22 +131,34 @@ fun AppIconTile(
 ) {
     val haptic = LocalHapticFeedback.current
     val tokens = LocalAliumTokens.current
-    val interactionSource = remember { MutableInteractionSource() }
-    val isPressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (isPressed) 0.90f else 1f,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = Spring.StiffnessMediumLow,
-        ),
-        label = "icon_press_scale",
-    )
+    val interactionSource = if (clickableEnabled) remember { MutableInteractionSource() } else null
+    val isPressed = if (interactionSource != null) {
+        interactionSource.collectIsPressedAsState().value
+    } else {
+        false
+    }
+    val scale = if (clickableEnabled) {
+        animateFloatAsState(
+            targetValue = if (isPressed) 0.90f else 1f,
+            animationSpec = spring(
+                dampingRatio = Spring.DampingRatioNoBouncy,
+                stiffness = Spring.StiffnessMediumLow,
+            ),
+            label = "icon_press_scale",
+        ).value
+    } else {
+        1f
+    }
 
-    var bitmap by remember(app.componentKey, frameStyle) {
+    val iconCacheVersion = LocalIconCacheVersion.current
+    var bitmap by remember(app.componentKey, frameStyle, iconCacheVersion) {
         mutableStateOf(getCachedIcon?.invoke(app.packageName, app.activityName))
     }
-    LaunchedEffect(app.componentKey, frameStyle) {
-        if (bitmap == null) {
+    LaunchedEffect(app.componentKey, frameStyle, iconCacheVersion) {
+        val cached = getCachedIcon?.invoke(app.packageName, app.activityName)
+        if (cached != null) {
+            if (bitmap !== cached) bitmap = cached
+        } else {
             bitmap = loadIcon(app.packageName, app.activityName)
         }
     }
@@ -154,9 +171,9 @@ fun AppIconTile(
     Column(
         modifier = modifier
             .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-            .scale(scale)
+            .then(if (clickableEnabled && scale != 1f) Modifier.scale(scale) else Modifier)
             .then(
-                if (clickableEnabled) {
+                if (clickableEnabled && interactionSource != null) {
                     Modifier.combinedClickable(
                         interactionSource = interactionSource,
                         indication = null,
@@ -173,7 +190,7 @@ fun AppIconTile(
             .padding(horizontal = 2.dp, vertical = 4.dp)
             .testTag("app_tile_${app.packageName}"),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
+        verticalArrangement = Arrangement.Top,
     ) {
         Box(contentAlignment = Alignment.TopEnd) {
             FramedAppIconBitmap(
@@ -318,8 +335,9 @@ fun FramedAppIconBitmap(
     accentSecondary: Color,
     modifier: Modifier = Modifier,
 ) {
+    val isNativeOriginal = frameStyle == IconFrameStyle.ORIGINAL && shape === RectangleShape
     val frameModifier = when (frameStyle) {
-        IconFrameStyle.ORIGINAL -> Modifier.clip(shape)
+        IconFrameStyle.ORIGINAL -> if (isNativeOriginal) Modifier else Modifier.clip(shape)
         IconFrameStyle.GLASS_FRAME -> Modifier
             .clip(shape)
             .background(Color.White.copy(alpha = 0.13f))
@@ -368,7 +386,7 @@ fun FramedAppIconBitmap(
             Image(
                 bitmap = bitmap,
                 contentDescription = contentDescription,
-                contentScale = ContentScale.Crop,
+                contentScale = if (frameStyle == IconFrameStyle.ORIGINAL) ContentScale.Fit else ContentScale.Crop,
                 colorFilter = colorFilter,
                 modifier = Modifier.fillMaxSize(),
             )

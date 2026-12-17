@@ -63,19 +63,21 @@ class WeatherRepository {
                 conditionLabel = mapWmoCode(code),
                 weatherCode = code,
                 isLive = true,
+                timestampMillis = System.currentTimeMillis(),
             )
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            android.util.Log.w("WeatherRepository", "Failed to fetch live weather for $cleanCity", e)
             fallbackWeather(cleanCity)
         }
     }
 
     private fun fallbackWeather(city: String): WeatherInfo = WeatherInfo(
         city = city,
-        tempCelsius = 26,
-        highCelsius = 30,
-        lowCelsius = 19,
-        conditionLabel = "Clear Sky",
-        weatherCode = 0,
+        tempCelsius = null,
+        highCelsius = null,
+        lowCelsius = null,
+        conditionLabel = "Unavailable",
+        weatherCode = -1,
         isLive = false,
     )
 

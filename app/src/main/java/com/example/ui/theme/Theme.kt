@@ -22,6 +22,10 @@ data class AliumTokens(
     val isDark: Boolean,
     val dockBackground: Color,
     val iconLabelShadow: Color,
+    val glassHighlight: Color = if (isDark) Color.White.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.88f),
+    val glassRimTop: Color = if (isDark) Color.White.copy(alpha = 0.38f) else Color.White.copy(alpha = 0.94f),
+    val glassRimBottom: Color = if (isDark) Color.White.copy(alpha = 0.08f) else Color(0xFF0F172A).copy(alpha = 0.09f),
+    val glassShadow: Color = if (isDark) Color.Black.copy(alpha = 0.44f) else Color(0xFF0F172A).copy(alpha = 0.14f),
 )
 
 val LocalAliumTokens = staticCompositionLocalOf {
@@ -215,6 +219,42 @@ fun AliumNovaTheme(
             surfaceVariant = Color(0xFF42281A),
             onSurfaceVariant = Color(0xFFFDE68A),
         )
+        LauncherThemePreset.NOIR_SILK -> darkColorScheme(
+            primary = NoirSilkPearl,
+            onPrimary = NoirSilkBg,
+            secondary = NoirSilkMint,
+            onSecondary = NoirSilkBg,
+            background = NoirSilkBg,
+            onBackground = NoirSilkPearl,
+            surface = NoirSilkSurface,
+            onSurface = NoirSilkPearl,
+            surfaceVariant = NoirSilkSurfaceHigh,
+            onSurfaceVariant = Color(0xFF9CA3AF),
+        )
+        LauncherThemePreset.SMOKED_GLASS -> darkColorScheme(
+            primary = SmokedGlassPearl,
+            onPrimary = SmokedGlassBg,
+            secondary = SmokedGlassSun,
+            onSecondary = SmokedGlassBg,
+            background = SmokedGlassBg,
+            onBackground = SmokedGlassPearl,
+            surface = SmokedGlassSurface,
+            onSurface = SmokedGlassPearl,
+            surfaceVariant = SmokedGlassSurfaceHigh,
+            onSurfaceVariant = Color(0xFFA1A1AA),
+        )
+        LauncherThemePreset.GRAPHITE_NOIR -> darkColorScheme(
+            primary = GraphiteNoirSilver,
+            onPrimary = GraphiteNoirBg,
+            secondary = GraphiteNoirRuby,
+            onSecondary = Color.White,
+            background = GraphiteNoirBg,
+            onBackground = GraphiteNoirSilver,
+            surface = GraphiteNoirSurface,
+            onSurface = GraphiteNoirSilver,
+            surfaceVariant = GraphiteNoirSurfaceHigh,
+            onSurfaceVariant = Color(0xFF94A3B8),
+        )
         LauncherThemePreset.DIY_CUSTOM -> if (diyTheme.isDark) {
             darkColorScheme(
                 primary = diyPrimary,
@@ -370,6 +410,33 @@ fun AliumNovaTheme(
             isDark = true,
             dockBackground = SolarisSurface.copy(alpha = 0.76f),
             iconLabelShadow = Color.Black.copy(alpha = 0.85f),
+        )
+        LauncherThemePreset.NOIR_SILK -> AliumTokens(
+            accentPrimary = NoirSilkPearl,
+            accentSecondary = NoirSilkMint,
+            glassSurface = NoirSilkSurface.copy(alpha = 0.80f),
+            glassBorder = Color.White.copy(alpha = 0.14f),
+            isDark = true,
+            dockBackground = NoirSilkSurface.copy(alpha = 0.76f),
+            iconLabelShadow = Color.Black.copy(alpha = 0.90f),
+        )
+        LauncherThemePreset.SMOKED_GLASS -> AliumTokens(
+            accentPrimary = SmokedGlassPearl,
+            accentSecondary = SmokedGlassSun,
+            glassSurface = Color(0xFF34363C).copy(alpha = 0.64f),
+            glassBorder = Color.White.copy(alpha = 0.24f),
+            isDark = true,
+            dockBackground = Color(0xFF3A3C42).copy(alpha = 0.62f),
+            iconLabelShadow = Color.Black.copy(alpha = 0.82f),
+        )
+        LauncherThemePreset.GRAPHITE_NOIR -> AliumTokens(
+            accentPrimary = GraphiteNoirSilver,
+            accentSecondary = GraphiteNoirRuby,
+            glassSurface = GraphiteNoirSurface.copy(alpha = 0.82f),
+            glassBorder = Color.White.copy(alpha = 0.15f),
+            isDark = true,
+            dockBackground = GraphiteNoirSurface.copy(alpha = 0.78f),
+            iconLabelShadow = Color.Black.copy(alpha = 0.90f),
         )
         LauncherThemePreset.DIY_CUSTOM -> AliumTokens(
             accentPrimary = diyPrimary,

@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -36,6 +37,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -85,20 +87,20 @@ fun ClockWeatherWidget(
     modifier: Modifier = Modifier,
 ) {
     val lifecycleOwner = LocalLifecycleOwner.current
-    var isStarted by remember {
-        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
+    var isResumed by remember {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
     }
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, _ ->
-            isStarted = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+            isResumed = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(isStarted) {
-        while (isStarted) {
+    LaunchedEffect(isResumed) {
+        while (isResumed) {
             val now = System.currentTimeMillis()
             nowMillis = now
             val msToNextMinute = (60_000L - (now % 60_000L) + 50L).coerceIn(250L, 60_050L)
@@ -111,72 +113,110 @@ fun ClockWeatherWidget(
     val timeText = remember(nowMillis) { SimpleDateFormat("hh:mm", Locale.getDefault()).format(date) }
     val amPmText = remember(nowMillis) { SimpleDateFormat("a", Locale.getDefault()).format(date) }
     val dateText = remember(nowMillis) { SimpleDateFormat("EEE, MMM d", Locale.getDefault()).format(date) }
-    val displayTemp = if (useFahrenheit) (weather.tempCelsius * 9 / 5) + 32 else weather.tempCelsius
+    val rawTemp = weather.tempCelsius
     val unitLabel = if (useFahrenheit) "°F" else "°C"
+    val displayTempText = if (rawTemp != null) {
+        val converted = if (useFahrenheit) (rawTemp * 9 / 5) + 32 else rawTemp
+        "$converted$unitLabel"
+    } else {
+        "--$unitLabel"
+    }
+    val weatherIcon = if (weather.weatherCode in 0..1) {
+        Icons.Rounded.WbSunny
+    } else {
+        Icons.Rounded.Cloud
+    }
 
     when (clockStyle) {
         ClockStyle.NOVA_DIGITAL -> {
             Row(
                 modifier = modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(26.dp))
-                    .background(tokens.glassSurface)
-                    .border(1.dp, tokens.glassBorder, RoundedCornerShape(26.dp))
+                    .liquidGlassSurface(
+                        shape = RoundedCornerShape(26.dp),
+                        variant = LiquidGlassVariant.CLEAR_GLASS,
+                        elevation = 8.dp,
+                    )
                     .clickable(onClick = onClockClick)
-                    .padding(horizontal = 20.dp, vertical = 16.dp)
+                    .padding(horizontal = 18.dp, vertical = 14.dp)
                     .testTag("clock_weather_widget"),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.Bottom) {
                         Text(
                             text = timeText,
-                            style = MaterialTheme.typography.displayMedium.copy(fontSize = 44.sp),
+                            style = MaterialTheme.typography.displayMedium.copy(fontSize = 40.sp),
                             color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            softWrap = false,
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = amPmText,
                             style = MaterialTheme.typography.labelMedium,
                             color = tokens.accentPrimary,
-                            modifier = Modifier.padding(bottom = 8.dp),
+                            maxLines = 1,
+                            modifier = Modifier.padding(bottom = 7.dp),
                         )
                     }
                     Text(
                         text = dateText,
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
 
-                Column(horizontalAlignment = Alignment.End) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
+                Spacer(modifier = Modifier.width(12.dp))
+
+                Column(
+                    horizontalAlignment = Alignment.End,
+                    modifier = Modifier.widthIn(max = 175.dp),
+                ) {
+                    Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(14.dp))
-                            .clickable(onClick = onRefreshWeather)
-                            .padding(4.dp),
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(50))
+                            .clickable(onClick = onRefreshWeather),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        Icon(
-                            imageVector = if (weather.weatherCode <= 1) Icons.Rounded.WbSunny else Icons.Rounded.Cloud,
-                            contentDescription = weather.conditionLabel,
-                            tint = tokens.accentPrimary,
-                            modifier = Modifier.size(22.dp),
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "$displayTemp$unitLabel",
-                            style = MaterialTheme.typography.titleLarge,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .liquidGlassSurface(
+                                    shape = RoundedCornerShape(50),
+                                    variant = LiquidGlassVariant.ACCENT_TINT,
+                                    elevation = 3.dp,
+                                )
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                        ) {
+                            Icon(
+                                imageVector = weatherIcon,
+                                contentDescription = weather.conditionLabel,
+                                tint = tokens.accentPrimary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = displayTempText,
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
                     }
+                    Spacer(modifier = Modifier.height(4.dp))
                     Text(
                         text = "${weather.city} • ${weather.conditionLabel}",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.End,
                     )
                 }
             }
@@ -203,7 +243,7 @@ fun ClockWeatherWidget(
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "$dateText  •  ${weather.city} $displayTemp$unitLabel",
+                    text = "$dateText  •  ${weather.city} $displayTempText",
                     style = MaterialTheme.typography.bodyMedium.copy(shadow = stackShadow),
                     color = Color.White.copy(alpha = 0.90f),
                     maxLines = 1,
@@ -219,9 +259,11 @@ fun ClockWeatherWidget(
             Row(
                 modifier = modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(26.dp))
-                    .background(tokens.glassSurface)
-                    .border(1.dp, tokens.glassBorder, RoundedCornerShape(26.dp))
+                    .liquidGlassSurface(
+                        shape = RoundedCornerShape(26.dp),
+                        variant = LiquidGlassVariant.CLEAR_GLASS,
+                        elevation = 8.dp,
+                    )
                     .clickable(onClick = onClockClick)
                     .padding(16.dp)
                     .testTag("clock_weather_widget"),
@@ -272,7 +314,7 @@ fun ClockWeatherWidget(
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "${weather.city}  $displayTemp$unitLabel  (${weather.conditionLabel})",
+                        text = "${weather.city}  $displayTempText  (${weather.conditionLabel})",
                         style = MaterialTheme.typography.bodyMedium,
                         color = tokens.accentPrimary,
                         maxLines = 1,
@@ -286,9 +328,11 @@ fun ClockWeatherWidget(
             Row(
                 modifier = modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(50))
-                    .background(tokens.glassSurface)
-                    .border(1.dp, tokens.glassBorder, RoundedCornerShape(50))
+                    .liquidGlassSurface(
+                        shape = RoundedCornerShape(50),
+                        variant = LiquidGlassVariant.CLEAR_GLASS,
+                        elevation = 8.dp,
+                    )
                     .clickable(onClick = onClockClick)
                     .padding(horizontal = 18.dp, vertical = 12.dp)
                     .testTag("clock_weather_widget"),
@@ -304,25 +348,38 @@ fun ClockWeatherWidget(
                     modifier = Modifier.weight(1f),
                 )
                 Spacer(modifier = Modifier.width(8.dp))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
+                Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable(onClick = onRefreshWeather)
-                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(50))
+                        .clickable(onClick = onRefreshWeather),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.WbSunny,
-                        contentDescription = null,
-                        tint = tokens.accentPrimary,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        text = "$displayTemp$unitLabel",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .liquidGlassSurface(
+                                shape = RoundedCornerShape(50),
+                                variant = LiquidGlassVariant.ACCENT_TINT,
+                                elevation = 2.dp,
+                            )
+                            .padding(horizontal = 11.dp, vertical = 6.dp),
+                    ) {
+                        Icon(
+                            imageVector = weatherIcon,
+                            contentDescription = null,
+                            tint = tokens.accentPrimary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = displayTempText,
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
                 }
             }
         }
@@ -339,12 +396,14 @@ fun DesktopSearchBarWidget(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .height(50.dp)
-            .clip(RoundedCornerShape(25.dp))
-            .background(tokens.glassSurface)
-            .border(1.dp, tokens.glassBorder, RoundedCornerShape(25.dp))
+            .height(54.dp)
+            .liquidGlassSurface(
+                shape = RoundedCornerShape(50),
+                variant = LiquidGlassVariant.CLEAR_GLASS,
+                elevation = 8.dp,
+            )
             .clickable(onClick = onSearchClick)
-            .padding(horizontal = 16.dp)
+            .padding(start = 18.dp, end = 8.dp)
             .testTag("desktop_search_bar"),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -371,16 +430,32 @@ fun DesktopSearchBarWidget(
         Spacer(modifier = Modifier.width(10.dp))
         Box(
             modifier = Modifier
-                .clip(RoundedCornerShape(14.dp))
-                .background(tokens.accentPrimary.copy(alpha = 0.16f))
-                .clickable(onClick = onThemesClick)
-                .padding(horizontal = 10.dp, vertical = 5.dp),
+                .minimumInteractiveComponentSize()
+                .clip(RoundedCornerShape(50))
+                .clickable(onClick = onThemesClick),
+            contentAlignment = Alignment.Center,
         ) {
-            Text(
-                text = "NOVA",
-                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                color = tokens.accentPrimary,
-            )
+            Box(
+                modifier = Modifier
+                    .liquidGlassSurface(
+                        shape = RoundedCornerShape(50),
+                        variant = LiquidGlassVariant.ACCENT_TINT,
+                        elevation = 4.dp,
+                    )
+                    .padding(horizontal = 13.dp, vertical = 7.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "NOVA",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.6.sp,
+                    ),
+                    color = tokens.accentPrimary,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
         }
     }
 }
@@ -392,16 +467,32 @@ fun DeviceStatsWidget(
     modifier: Modifier = Modifier,
 ) {
     val tokens = LocalAliumTokens.current
-    val storageProgress = (telemetry.usedStorageGb / telemetry.totalStorageGb).coerceIn(0f, 1f)
-    val ramProgress = (telemetry.usedRamGb / telemetry.totalRamGb).coerceIn(0f, 1f)
+    val storageProgress = if (telemetry.totalStorageGb > 0f) {
+        (telemetry.usedStorageGb / telemetry.totalStorageGb).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+    val ramProgress = if (telemetry.totalRamGb > 0f) {
+        (telemetry.usedRamGb / telemetry.totalRamGb).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+    val batteryPct = telemetry.batteryPercent
+    val batteryValue = if (batteryPct != null) {
+        "$batteryPct%" + if (telemetry.isCharging) " (Charging)" else ""
+    } else {
+        "Unavailable"
+    }
+    val batteryProgress = if (batteryPct != null) {
+        (batteryPct / 100f).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
 
-    Column(
+    LiquidGlassCard(
+        shape = RoundedCornerShape(24.dp),
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(22.dp))
-            .background(tokens.glassSurface)
-            .border(1.dp, tokens.glassBorder, RoundedCornerShape(22.dp))
-            .padding(16.dp)
             .testTag("device_stats_widget"),
     ) {
         Row(
@@ -411,24 +502,23 @@ fun DeviceStatsWidget(
         ) {
             Text(
                 text = "Device Status",
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                 color = MaterialTheme.colorScheme.onSurface,
             )
-            IconButton(onClick = onRefresh, modifier = Modifier.size(32.dp)) {
-                Icon(
-                    imageVector = Icons.Rounded.Refresh,
-                    contentDescription = "Refresh device telemetry",
-                    tint = tokens.accentPrimary,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
+            LiquidGlassIconButton(
+                onClick = onRefresh,
+                contentDescription = "Refresh device telemetry",
+                icon = Icons.Rounded.Refresh,
+                visualSize = 36.dp,
+                tint = tokens.accentPrimary,
+            )
         }
         Spacer(modifier = Modifier.height(10.dp))
         StatProgressRow(
             icon = if (telemetry.isCharging) Icons.Rounded.BatteryChargingFull else Icons.Rounded.BatteryStd,
             label = "Battery",
-            value = "${telemetry.batteryPercent}%" + if (telemetry.isCharging) " (Charging)" else "",
-            progress = telemetry.batteryPercent / 100f,
+            value = batteryValue,
+            progress = batteryProgress,
             accent = tokens.accentPrimary,
         )
         Spacer(modifier = Modifier.height(8.dp))
@@ -491,13 +581,14 @@ fun QuickTogglesWidget(
     onOpenSettingsAction: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val tokens = LocalAliumTokens.current
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(22.dp))
-            .background(tokens.glassSurface)
-            .border(1.dp, tokens.glassBorder, RoundedCornerShape(22.dp))
+            .liquidGlassSurface(
+                shape = RoundedCornerShape(24.dp),
+                variant = LiquidGlassVariant.CLEAR_GLASS,
+                elevation = 8.dp,
+            )
             .padding(horizontal = 12.dp, vertical = 12.dp)
             .testTag("quick_toggles_widget"),
         horizontalArrangement = Arrangement.SpaceEvenly,
@@ -541,21 +632,20 @@ private fun QuickToggleChip(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val tokens = LocalAliumTokens.current
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(16.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 4.dp, vertical = 6.dp),
     ) {
         Box(
             modifier = Modifier
-                .size(44.dp)
-                .clip(CircleShape)
-                .background(
-                    if (active) tokens.accentPrimary
-                    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                .size(46.dp)
+                .liquidGlassSurface(
+                    shape = CircleShape,
+                    variant = if (active) LiquidGlassVariant.PRIMARY else LiquidGlassVariant.CLEAR_GLASS,
+                    elevation = if (active) 8.dp else 4.dp,
                 ),
             contentAlignment = Alignment.Center,
         ) {
@@ -569,9 +659,13 @@ private fun QuickToggleChip(
         Spacer(modifier = Modifier.height(6.dp))
         Text(
             text = label,
-            style = MaterialTheme.typography.labelSmall,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontSize = 11.sp,
+                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+            ),
             color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
+            softWrap = false,
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center,
         )

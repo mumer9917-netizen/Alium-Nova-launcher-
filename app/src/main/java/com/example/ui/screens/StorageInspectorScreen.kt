@@ -34,15 +34,11 @@ import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Storage
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
@@ -71,7 +67,13 @@ import com.example.model.StorageSortMode
 import com.example.model.computeStorageOverviewSummary
 import com.example.model.filterAndSortStorageApps
 import com.example.ui.components.FramedAppIconBitmap
+import com.example.ui.components.LiquidGlassCard
+import com.example.ui.components.LiquidGlassChip
+import com.example.ui.components.LiquidGlassIconButton
+import com.example.ui.components.LiquidGlassPillButton
+import com.example.ui.components.LiquidGlassVariant
 import com.example.ui.components.iconShapeFor
+import com.example.ui.components.liquidGlassSurface
 import com.example.ui.theme.LocalAliumTokens
 import com.example.viewmodel.LauncherUiState
 import java.util.Locale
@@ -133,9 +135,12 @@ fun StorageInspectorScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.weight(1f),
             ) {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
-                }
+                LiquidGlassIconButton(
+                    onClick = onBack,
+                    icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = "Back",
+                )
+                Spacer(modifier = Modifier.width(6.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "Storage Inspector",
@@ -158,9 +163,13 @@ fun StorageInspectorScreen(
                 }
             }
             Spacer(modifier = Modifier.width(8.dp))
-            IconButton(onClick = onRefresh) {
-                Icon(Icons.Rounded.Refresh, contentDescription = "Refresh sizes", tint = tokens.accentPrimary)
-            }
+            LiquidGlassIconButton(
+                onClick = onRefresh,
+                icon = Icons.Rounded.Refresh,
+                contentDescription = "Refresh sizes",
+                tint = tokens.accentPrimary,
+                variant = LiquidGlassVariant.ACCENT_TINT,
+            )
         }
 
         LazyColumn(
@@ -180,13 +189,12 @@ fun StorageInspectorScreen(
 
             if (!state.usageStatsGranted) {
                 item(key = "usage_access_banner") {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(tokens.accentPrimary.copy(alpha = 0.14f))
-                            .border(1.dp, tokens.accentPrimary.copy(alpha = 0.35f), RoundedCornerShape(18.dp))
-                            .padding(14.dp),
+                    LiquidGlassCard(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(22.dp),
+                        variant = LiquidGlassVariant.ACCENT_TINT,
+                        elevation = 8.dp,
+                        contentPadding = PaddingValues(16.dp),
                     ) {
                         Text(
                             text = "Unlock Exact Cache & User Data",
@@ -198,13 +206,12 @@ fun StorageInspectorScreen(
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        Spacer(modifier = Modifier.height(10.dp))
-                        Button(
+                        Spacer(modifier = Modifier.height(12.dp))
+                        LiquidGlassPillButton(
+                            text = "Grant Usage Access",
                             onClick = { ContactsAndStorageHelper.openUsageStatsSettings(context) },
-                            modifier = Modifier.heightIn(min = 44.dp),
-                        ) {
-                            Text("Grant Usage Access", maxLines = 1)
-                        }
+                            variant = LiquidGlassVariant.PRIMARY,
+                        )
                     }
                 }
             }
@@ -232,12 +239,20 @@ fun StorageInspectorScreen(
                             }
                         },
                         singleLine = true,
-                        shape = RoundedCornerShape(18.dp),
+                        shape = RoundedCornerShape(50),
                         colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = tokens.accentPrimary,
-                            unfocusedBorderColor = tokens.glassBorder,
+                            focusedBorderColor = Color.Transparent,
+                            unfocusedBorderColor = Color.Transparent,
+                            focusedContainerColor = Color.Transparent,
+                            unfocusedContainerColor = Color.Transparent,
                         ),
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .liquidGlassSurface(
+                                shape = RoundedCornerShape(50),
+                                variant = LiquidGlassVariant.CLEAR_GLASS,
+                                elevation = 8.dp,
+                            ),
                     )
 
                     Row(
@@ -247,30 +262,18 @@ fun StorageInspectorScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         StorageSortMode.entries.forEach { mode ->
-                            val selected = sortMode == mode
-                            FilterChip(
-                                selected = selected,
+                            LiquidGlassChip(
+                                label = mode.title,
+                                selected = sortMode == mode,
                                 onClick = { sortMode = mode },
-                                label = { Text(mode.title, maxLines = 1) },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = tokens.accentPrimary.copy(alpha = 0.22f),
-                                    selectedLabelColor = tokens.accentPrimary,
-                                ),
+                                shape = RoundedCornerShape(50),
                             )
                         }
-                        FilterChip(
+                        LiquidGlassChip(
+                            label = if (hideSystemApps) "User Apps" else "All Apps",
                             selected = !hideSystemApps,
                             onClick = { hideSystemApps = !hideSystemApps },
-                            label = {
-                                Text(
-                                    text = if (hideSystemApps) "User Apps" else "All Apps",
-                                    maxLines = 1,
-                                )
-                            },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = tokens.accentSecondary.copy(alpha = 0.22f),
-                                selectedLabelColor = tokens.accentSecondary,
-                            ),
+                            shape = RoundedCornerShape(50),
                         )
                     }
                 }
@@ -305,32 +308,35 @@ fun StorageInspectorScreen(
                 }
             } else if (filteredApps.isEmpty()) {
                 item(key = "storage_empty") {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(MaterialTheme.colorScheme.surface)
-                            .border(1.dp, tokens.glassBorder, RoundedCornerShape(18.dp))
-                            .padding(24.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
+                    LiquidGlassCard(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(22.dp),
+                        variant = LiquidGlassVariant.CLEAR_GLASS,
+                        elevation = 6.dp,
+                        contentPadding = PaddingValues(24.dp),
                     ) {
-                        Icon(
-                            Icons.Rounded.Storage,
-                            contentDescription = null,
-                            tint = tokens.accentPrimary,
-                            modifier = Modifier.size(32.dp),
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text(
-                            text = "No matching apps found",
-                            style = MaterialTheme.typography.titleMedium,
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = "Try clearing the filter or switching from User Apps to All Apps.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Icon(
+                                Icons.Rounded.Storage,
+                                contentDescription = null,
+                                tint = tokens.accentPrimary,
+                                modifier = Modifier.size(32.dp),
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                text = "No matching apps found",
+                                style = MaterialTheme.typography.titleMedium,
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "Try clearing the filter or switching from User Apps to All Apps.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
             } else {
@@ -368,51 +374,54 @@ private fun StorageOverviewHeroCard(
     val dataRatio = (summary.totalDataBytes / totalMeasured).coerceIn(0f, 1f)
     val cacheRatio = (summary.totalCacheBytes / totalMeasured).coerceIn(0f, 1f)
 
-    Column(
+    LiquidGlassCard(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(22.dp))
-            .background(tokens.glassSurface)
-            .border(1.dp, tokens.glassBorder, RoundedCornerShape(22.dp))
-            .padding(16.dp)
             .testTag("storage_overview_card"),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        shape = RoundedCornerShape(24.dp),
+        variant = LiquidGlassVariant.CLEAR_GLASS,
+        elevation = 8.dp,
+        contentPadding = PaddingValues(16.dp),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "Device Storage",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = String.format(Locale.US, "%.1f GB used of %.0f GB", usedStorageGb, totalStorageGb),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            Spacer(modifier = Modifier.width(8.dp))
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(tokens.accentPrimary.copy(alpha = 0.16f))
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = String.format(Locale.US, "%.1f GB Free", summary.freeStorageGb),
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = tokens.accentPrimary,
-                    maxLines = 1,
-                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Device Storage",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = String.format(Locale.US, "%.1f GB used of %.0f GB", usedStorageGb, totalStorageGb),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Box(
+                    modifier = Modifier
+                        .liquidGlassSurface(
+                            shape = RoundedCornerShape(50),
+                            variant = LiquidGlassVariant.ACCENT_TINT,
+                            elevation = 2.dp,
+                        )
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                ) {
+                    Text(
+                        text = String.format(Locale.US, "%.1f GB Free", summary.freeStorageGb),
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = tokens.accentPrimary,
+                        maxLines = 1,
+                    )
+                }
             }
-        }
 
         // Device total used bar
         LinearProgressIndicator(
@@ -485,15 +494,14 @@ private fun StorageOverviewHeroCard(
             )
         }
 
-        OutlinedButton(
-            onClick = onOpenSystemStorage,
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 44.dp),
-        ) {
-            Icon(Icons.Rounded.CleaningServices, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(modifier = Modifier.width(8.dp))
-            Text("Open Android Storage Manager", maxLines = 1, overflow = TextOverflow.Ellipsis)
+            LiquidGlassPillButton(
+                text = "Open Android Storage Manager",
+                icon = Icons.Rounded.CleaningServices,
+                onClick = onOpenSystemStorage,
+                variant = LiquidGlassVariant.CLEAR_GLASS,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                modifier = Modifier.fillMaxWidth(),
+            )
         }
     }
 }
@@ -507,8 +515,11 @@ private fun StorageBreakdownPill(
 ) {
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.48f))
+            .liquidGlassSurface(
+                shape = RoundedCornerShape(14.dp),
+                variant = LiquidGlassVariant.CLEAR_GLASS,
+                elevation = 2.dp,
+            )
             .padding(horizontal = 10.dp, vertical = 8.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -550,12 +561,16 @@ private fun AppStorageRowCard(
     onClick: () -> Unit,
 ) {
     val tokens = LocalAliumTokens.current
+    val iconCacheVersion = com.example.ui.components.LocalIconCacheVersion.current
     val shape = remember(iconShape) { iconShapeFor(iconShape) }
-    var iconBitmap by remember(item.packageName, item.activityName, iconFrame) {
+    var iconBitmap by remember(item.packageName, item.activityName, iconFrame, iconCacheVersion) {
         mutableStateOf(getCachedIcon?.invoke(item.packageName, item.activityName))
     }
-    LaunchedEffect(item.packageName, item.activityName, iconFrame) {
-        if (iconBitmap == null) {
+    LaunchedEffect(item.packageName, item.activityName, iconFrame, iconCacheVersion) {
+        val cached = getCachedIcon?.invoke(item.packageName, item.activityName)
+        if (cached != null) {
+            if (iconBitmap !== cached) iconBitmap = cached
+        } else {
             iconBitmap = loadIcon(item.packageName, item.activityName)
         }
     }
@@ -563,16 +578,15 @@ private fun AppStorageRowCard(
     val heavyCache = usageStatsGranted && item.cacheBytes >= 50L * 1024L * 1024L
     val ratio = (item.totalBytes.toFloat() / maxBytes.toFloat()).coerceIn(0.03f, 1f)
 
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
-            .background(MaterialTheme.colorScheme.surface)
-            .border(1.dp, tokens.glassBorder, RoundedCornerShape(18.dp))
-            .clickable(onClick = onClick)
-            .padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+    LiquidGlassCard(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        variant = LiquidGlassVariant.CLEAR_GLASS,
+        elevation = 4.dp,
+        contentPadding = PaddingValues(14.dp),
+        onClick = onClick,
     ) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -656,6 +670,7 @@ private fun AppStorageRowCard(
                 .height(4.dp)
                 .clip(CircleShape),
         )
+        }
     }
 }
 

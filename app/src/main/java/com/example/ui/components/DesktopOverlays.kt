@@ -70,6 +70,7 @@ import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -89,12 +90,23 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
 import com.example.model.AppQuickShortcutInfo
 import com.example.model.BuiltInWidgetType
 import com.example.model.DesktopItem
 import com.example.model.FolderStyle
 import com.example.model.IconFrameStyle
+import com.example.model.IconPackInfo
 import com.example.model.IconShapeStyle
 import com.example.model.InstalledAppInfo
 import com.example.model.SystemWidgetProviderInfo
@@ -111,6 +123,7 @@ fun AppContextMenuSheet(
     isInDock: Boolean,
     isLocked: Boolean,
     hasCustomIcon: Boolean,
+    hasInstalledIconPacks: Boolean = false,
     dockSwipeUpAppLabel: String?,
     quickShortcuts: List<AppQuickShortcutInfo>,
     onDismiss: () -> Unit,
@@ -120,6 +133,7 @@ fun AppContextMenuSheet(
     onAddToDesktop: () -> Unit,
     onRenameShortcut: (() -> Unit)?,
     onChangeCustomIcon: () -> Unit,
+    onChooseIconFromPack: (() -> Unit)? = null,
     onResetCustomIcon: (() -> Unit)?,
     onAssignDockSwipeUp: (() -> Unit)?,
     onMoveLeft: (() -> Unit)?,
@@ -167,13 +181,19 @@ fun AppContextMenuSheet(
                 }
                 if (desktopItemId != null && onMoveLeft != null && onMoveRight != null) {
                     Spacer(modifier = Modifier.width(8.dp))
-                    Row {
-                        IconButton(onClick = onMoveLeft) {
-                            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, contentDescription = "Move shortcut earlier")
-                        }
-                        IconButton(onClick = onMoveRight) {
-                            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = "Move shortcut later")
-                        }
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        LiquidGlassIconButton(
+                            onClick = onMoveLeft,
+                            contentDescription = "Move shortcut earlier",
+                            icon = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                            visualSize = 38.dp,
+                        )
+                        LiquidGlassIconButton(
+                            onClick = onMoveRight,
+                            contentDescription = "Move shortcut later",
+                            icon = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                            visualSize = 38.dp,
+                        )
                     }
                 }
             }
@@ -193,30 +213,12 @@ fun AppContextMenuSheet(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     quickShortcuts.forEach { shortcut ->
-                        Row(
-                            modifier = Modifier
-                                .heightIn(min = 40.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(tokens.accentPrimary.copy(alpha = 0.14f))
-                                .border(1.dp, tokens.glassBorder, RoundedCornerShape(14.dp))
-                                .clickable { onLaunchQuickShortcut(shortcut.id) }
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(
-                                Icons.Rounded.Bolt,
-                                contentDescription = null,
-                                tint = tokens.accentPrimary,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = shortcut.shortLabel,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                            )
-                        }
+                        LiquidGlassPillButton(
+                            text = shortcut.shortLabel,
+                            icon = Icons.Rounded.Bolt,
+                            variant = LiquidGlassVariant.ACCENT_TINT,
+                            onClick = { onLaunchQuickShortcut(shortcut.id) },
+                        )
                     }
                 }
             }
@@ -242,6 +244,13 @@ fun AppContextMenuSheet(
                 if (hasCustomIcon) "Change Custom Icon" else "Pick Custom Icon Photo",
                 onClick = onChangeCustomIcon,
             )
+            if (hasInstalledIconPacks && onChooseIconFromPack != null) {
+                ContextActionRow(
+                    Icons.Rounded.Palette,
+                    "Choose Icon from Icon Pack",
+                    onClick = onChooseIconFromPack,
+                )
+            }
             if (hasCustomIcon && onResetCustomIcon != null) {
                 ContextActionRow(Icons.Rounded.Close, "Reset Custom Icon", onClick = onResetCustomIcon)
             }
@@ -340,6 +349,7 @@ fun FolderPopupDialog(
     folderStyle: FolderStyle,
     folderColumns: Int,
     loadIcon: suspend (String, String) -> ImageBitmap?,
+    getCachedIcon: ((String, String) -> ImageBitmap?)? = null,
     onDismiss: () -> Unit,
     onLaunchApp: (InstalledAppInfo) -> Unit,
     onRemoveApp: (String) -> Unit,
@@ -378,9 +388,25 @@ fun FolderPopupDialog(
                 .fillMaxWidth()
                 .scale(scale)
                 .alpha(alpha)
-                .clip(RoundedCornerShape(28.dp))
-                .background(bgColor)
-                .border(1.5.dp, tokens.glassBorder, RoundedCornerShape(28.dp))
+                .then(
+                    when (folderStyle) {
+                        FolderStyle.FROSTED_GLASS -> Modifier.liquidGlassSurface(
+                            shape = RoundedCornerShape(28.dp),
+                            variant = LiquidGlassVariant.CLEAR_GLASS,
+                            surfaceAlphaOverride = 0.92f,
+                            elevation = 14.dp,
+                        )
+                        FolderStyle.ACCENT_TINT -> Modifier.liquidGlassSurface(
+                            shape = RoundedCornerShape(28.dp),
+                            variant = LiquidGlassVariant.ACCENT_TINT,
+                            elevation = 14.dp,
+                        )
+                        FolderStyle.DARK_MATTE, FolderStyle.MINIMAL_OUTLINE -> Modifier
+                            .clip(RoundedCornerShape(28.dp))
+                            .background(bgColor)
+                            .border(1.5.dp, tokens.glassBorder, RoundedCornerShape(28.dp))
+                    },
+                )
                 .padding(20.dp)
                 .testTag("folder_popup_dialog"),
         ) {
@@ -394,19 +420,22 @@ fun FolderPopupDialog(
                         value = draftName,
                         onValueChange = { draftName = it },
                         singleLine = true,
+                        shape = RoundedCornerShape(16.dp),
                         modifier = Modifier.weight(1f),
                     )
                     Spacer(modifier = Modifier.width(8.dp))
-                    TextButton(onClick = {
-                        onRenameFolder(draftName)
-                        renaming = false
-                    }) {
-                        Text("Save")
-                    }
+                    LiquidGlassPillButton(
+                        text = "Save",
+                        variant = LiquidGlassVariant.PRIMARY,
+                        onClick = {
+                            onRenameFolder(draftName)
+                            renaming = false
+                        },
+                    )
                 } else {
                     Text(
                         text = folder.name,
-                        style = MaterialTheme.typography.titleLarge,
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -416,13 +445,20 @@ fun FolderPopupDialog(
                             .padding(vertical = 4.dp),
                     )
                     Spacer(modifier = Modifier.width(8.dp))
-                    Row {
-                        IconButton(onClick = onAddAppsClick) {
-                            Icon(Icons.Rounded.Add, contentDescription = "Add app to folder")
-                        }
-                        IconButton(onClick = onDismiss) {
-                            Icon(Icons.Rounded.Close, contentDescription = "Close folder")
-                        }
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        LiquidGlassIconButton(
+                            onClick = onAddAppsClick,
+                            contentDescription = "Add app to folder",
+                            icon = Icons.Rounded.Add,
+                            visualSize = 38.dp,
+                            tint = tokens.accentPrimary,
+                        )
+                        LiquidGlassIconButton(
+                            onClick = onDismiss,
+                            contentDescription = "Close folder",
+                            icon = Icons.Rounded.Close,
+                            visualSize = 38.dp,
+                        )
                     }
                 }
             }
@@ -451,6 +487,7 @@ fun FolderPopupDialog(
                             showLabel = true,
                             showNotificationDot = false,
                             loadIcon = loadIcon,
+                            getCachedIcon = getCachedIcon,
                             onClick = {
                                 onDismiss()
                                 onLaunchApp(app)
@@ -488,13 +525,12 @@ fun DesktopEditModeBar(
     modifier: Modifier = Modifier,
 ) {
     val tokens = LocalAliumTokens.current
-    Column(
+    LiquidGlassCard(
+        shape = RoundedCornerShape(26.dp),
+        elevation = 12.dp,
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(22.dp))
-            .background(tokens.glassSurface)
-            .border(1.dp, tokens.glassBorder, RoundedCornerShape(22.dp))
-            .padding(horizontal = 12.dp, vertical = 10.dp)
             .testTag("desktop_edit_bar"),
     ) {
         Row(
@@ -505,7 +541,7 @@ fun DesktopEditModeBar(
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = "Customize Page ${currentDesktopPage + 1}",
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -520,62 +556,60 @@ fun DesktopEditModeBar(
                 )
             }
             Spacer(modifier = Modifier.width(8.dp))
-            Button(
+            LiquidGlassPillButton(
+                text = "Done",
+                variant = LiquidGlassVariant.PRIMARY,
                 onClick = onDone,
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                modifier = Modifier.heightIn(min = 38.dp),
-            ) {
-                Text("Done", maxLines = 1)
-            }
+            )
         }
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(10.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            OutlinedButton(
+            LiquidGlassChip(
+                label = if (isDefaultHomePage) "Default" else "Set Home",
+                selected = isDefaultHomePage,
+                icon = Icons.Rounded.Home,
+                iconSize = 15.dp,
                 onClick = onSetHomePage,
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                modifier = Modifier
-                    .weight(1.2f)
-                    .heightIn(min = 38.dp),
+                shape = RoundedCornerShape(50),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                modifier = Modifier.weight(1f),
+            )
+            if (totalDesktopPages > 1) {
+                LiquidGlassButton(
+                    onClick = onRemovePage,
+                    variant = LiquidGlassVariant.CLEAR_GLASS,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text(
+                        "- Page",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            LiquidGlassButton(
+                onClick = onAddPage,
+                variant = LiquidGlassVariant.CLEAR_GLASS,
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                modifier = Modifier.weight(1f),
             ) {
-                Icon(
-                    Icons.Rounded.Home,
-                    contentDescription = null,
-                    tint = if (isDefaultHomePage) tokens.accentPrimary else MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.size(16.dp),
-                )
-                Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = if (isDefaultHomePage) "Default" else "Set Home",
+                    "+ Page",
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                     maxLines = 1,
+                    softWrap = false,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            if (totalDesktopPages > 1) {
-                OutlinedButton(
-                    onClick = onRemovePage,
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 38.dp),
-                ) {
-                    Text("- Page", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            }
-            OutlinedButton(
-                onClick = onAddPage,
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                modifier = Modifier
-                    .weight(1f)
-                    .heightIn(min = 38.dp),
-            ) {
-                Text("+ Page", maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
         }
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(10.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -600,25 +634,33 @@ private fun EditActionButton(
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
+            .heightIn(min = 64.dp)
+            .clip(RoundedCornerShape(16.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 4.dp, vertical = 4.dp),
+            .padding(horizontal = 2.dp, vertical = 4.dp),
     ) {
         Box(
             modifier = Modifier
-                .size(40.dp)
-                .clip(CircleShape)
-                .background(tokens.accentPrimary.copy(alpha = 0.16f)),
+                .size(44.dp)
+                .liquidGlassSurface(
+                    shape = CircleShape,
+                    variant = LiquidGlassVariant.ACCENT_TINT,
+                    elevation = 4.dp,
+                ),
             contentAlignment = Alignment.Center,
         ) {
             Icon(icon, contentDescription = label, tint = tokens.accentPrimary, modifier = Modifier.size(20.dp))
         }
-        Spacer(modifier = Modifier.height(3.dp))
+        Spacer(modifier = Modifier.height(4.dp))
         Text(
             text = label,
-            style = MaterialTheme.typography.labelSmall,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium,
+            ),
             color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
+            softWrap = false,
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center,
         )
@@ -641,40 +683,46 @@ fun TransitionEffectsPickerSheet(
                 .navigationBarsPadding()
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text("3D Transition Effects", style = MaterialTheme.typography.titleLarge)
-            Spacer(modifier = Modifier.height(12.dp))
+            Text("3D Transition Effects", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold))
+            Spacer(modifier = Modifier.height(2.dp))
             TransitionEffect.entries.forEach { effect ->
                 val selected = effect == currentEffect
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 3.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(
-                            if (selected) tokens.accentPrimary.copy(alpha = 0.14f)
-                            else Color.Transparent,
-                        )
-                        .clickable {
-                            onSelect(effect)
-                            onDismiss()
-                        }
-                        .padding(14.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
+                LiquidGlassCard(
+                    shape = RoundedCornerShape(18.dp),
+                    variant = if (selected) LiquidGlassVariant.ACCENT_TINT else LiquidGlassVariant.CLEAR_GLASS,
+                    elevation = if (selected) 6.dp else 3.dp,
+                    contentPadding = PaddingValues(14.dp),
+                    onClick = {
+                        onSelect(effect)
+                        onDismiss()
+                    },
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(effect.title, style = MaterialTheme.typography.titleMedium)
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            effect.subtitle,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    if (selected) {
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Icon(Icons.Rounded.Check, contentDescription = null, tint = tokens.accentPrimary)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                effect.title,
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                                ),
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                effect.subtitle,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        if (selected) {
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Icon(Icons.Rounded.Check, contentDescription = null, tint = tokens.accentPrimary)
+                        }
                     }
                 }
             }
@@ -702,46 +750,64 @@ fun WidgetPickerSheet(
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 24.dp),
         ) {
-            Text("Add Widgets & Shortcuts", style = MaterialTheme.typography.titleLarge)
+            Text("Add Widgets & Shortcuts", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold))
             Spacer(modifier = Modifier.height(10.dp))
-            TabRow(selectedTabIndex = tab) {
-                Tab(
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .liquidGlassSurface(
+                        shape = RoundedCornerShape(18.dp),
+                        variant = LiquidGlassVariant.CLEAR_GLASS,
+                        elevation = 4.dp,
+                    )
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                LiquidGlassChip(
+                    label = "Alium Widgets",
                     selected = tab == 0,
                     onClick = { tab = 0 },
-                    text = { Text("Alium Widgets", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.weight(1f),
                 )
-                Tab(
+                LiquidGlassChip(
+                    label = "System (${systemProviders.size})",
                     selected = tab == 1,
                     onClick = { tab = 1 },
-                    text = { Text("System (${systemProviders.size})", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.weight(1f),
                 )
             }
             Spacer(modifier = Modifier.height(12.dp))
 
             if (tab == 0) {
                 BuiltInWidgetType.entries.forEach { widgetType ->
-                    Row(
+                    LiquidGlassCard(
+                        shape = RoundedCornerShape(18.dp),
+                        elevation = 4.dp,
+                        contentPadding = PaddingValues(14.dp),
+                        onClick = { onAddBuiltInWidget(widgetType) },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 4.dp)
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
-                            .clickable { onAddBuiltInWidget(widgetType) }
-                            .padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                            .padding(vertical = 4.dp),
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(widgetType.title, style = MaterialTheme.typography.titleMedium)
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Text(
-                                widgetType.subtitle,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(widgetType.title, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold))
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    widgetType.subtitle,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Icon(Icons.Rounded.Add, contentDescription = null, tint = tokens.accentPrimary)
                         }
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Icon(Icons.Rounded.Add, contentDescription = null, tint = tokens.accentPrimary)
                     }
                 }
             } else {
@@ -757,54 +823,55 @@ fun WidgetPickerSheet(
                         }
                     } else {
                         items(systemProviders, key = { it.providerComponent.flattenToShortString() }) { provider ->
-                            Row(
+                            LiquidGlassCard(
+                                shape = RoundedCornerShape(16.dp),
+                                elevation = 4.dp,
+                                contentPadding = PaddingValues(12.dp),
+                                onClick = { onAddSystemWidget(provider) },
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(vertical = 4.dp)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
-                                    .clickable { onAddSystemWidget(provider) }
-                                    .padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
+                                    .padding(vertical = 4.dp),
                             ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        provider.label,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Text(
-                                        provider.packageName,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            provider.label,
+                                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            provider.packageName,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                    Icon(Icons.Rounded.Add, contentDescription = null, tint = tokens.accentPrimary)
                                 }
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Icon(Icons.Rounded.Add, contentDescription = null, tint = tokens.accentPrimary)
                             }
                         }
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
-            Button(
+            Spacer(modifier = Modifier.height(12.dp))
+            LiquidGlassPillButton(
+                text = "Pin Installed App to Page",
+                icon = Icons.Rounded.AddToHomeScreen,
+                variant = LiquidGlassVariant.PRIMARY,
                 onClick = {
                     onDismiss()
                     onAddAppShortcut()
                 },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 50.dp),
-            ) {
-                Icon(Icons.Rounded.AddToHomeScreen, contentDescription = null)
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Pin Installed App to Page")
-            }
+                modifier = Modifier.fillMaxWidth(),
+            )
         }
     }
 }
@@ -878,6 +945,19 @@ fun LockedAppAuthDialog(
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var biometricAvailable by remember(context) {
+        mutableStateOf(checkBiometricAvailability(context) == BiometricAvailability.AVAILABLE)
+    }
+    DisposableEffect(context, lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                biometricAvailable = checkBiometricAvailability(context) == BiometricAvailability.AVAILABLE
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var pinDraft by remember { mutableStateOf("") }
 
@@ -919,21 +999,22 @@ fun LockedAppAuthDialog(
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(errorMsg!!, color = MaterialTheme.colorScheme.error)
                 }
-                if (biometricEnabled) {
-                    Spacer(modifier = Modifier.height(10.dp))
-                    OutlinedButton(onClick = {
-                        launchBiometricUnlock(
-                            context = context,
-                            title = "Unlock ${app.label}",
-                            subtitle = "Verify with fingerprint or biometrics",
-                            onSuccess = onUnlocked,
-                            onError = { msg -> errorMsg = msg },
-                        )
-                    }) {
-                        Icon(Icons.Rounded.Fingerprint, contentDescription = null)
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Use Fingerprint")
-                    }
+                if (biometricEnabled && biometricAvailable) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    LiquidGlassPillButton(
+                        text = "Use Fingerprint",
+                        icon = Icons.Rounded.Fingerprint,
+                        variant = LiquidGlassVariant.CLEAR_GLASS,
+                        onClick = {
+                            launchBiometricUnlock(
+                                context = context,
+                                title = "Unlock ${app.label}",
+                                subtitle = "Verify with fingerprint or biometrics",
+                                onSuccess = onUnlocked,
+                                onError = { msg -> errorMsg = msg },
+                            )
+                        },
+                    )
                 }
             }
         },
@@ -967,3 +1048,385 @@ fun AccessibilityPromptDialog(
         },
     )
 }
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun PerAppIconPackPickerSheet(
+    appLabel: String,
+    iconPacks: List<IconPackInfo>,
+    initialPackPackage: String?,
+    loadIconPackDrawableNames: suspend (String) -> List<String>,
+    loadIconPackDrawableBitmap: suspend (String, String) -> ImageBitmap?,
+    onSelectIcon: (packPackage: String, drawableName: String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    if (iconPacks.isEmpty()) {
+        onDismiss()
+        return
+    }
+    val tokens = LocalAliumTokens.current
+    var selectedPackPkg by remember(iconPacks, initialPackPackage) {
+        mutableStateOf(
+            iconPacks.firstOrNull { it.packageName == initialPackPackage }?.packageName
+                ?: iconPacks.first().packageName,
+        )
+    }
+    var searchQuery by remember { mutableStateOf("") }
+    var drawableNames by remember { mutableStateOf<List<String>>(emptyList()) }
+    var isLoading by remember { mutableStateOf(true) }
+
+    LaunchedEffect(selectedPackPkg) {
+        isLoading = true
+        drawableNames = loadIconPackDrawableNames(selectedPackPkg)
+        isLoading = false
+    }
+
+    val filteredNames = remember(drawableNames, searchQuery) {
+        val q = searchQuery.trim().lowercase()
+        if (q.isEmpty()) drawableNames else drawableNames.filter { it.lowercase().contains(q) }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 20.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Pick Icon for $appLabel",
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = "${filteredNames.size} icons available",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                LiquidGlassIconButton(
+                    onClick = onDismiss,
+                    contentDescription = "Close icon picker",
+                    icon = Icons.Rounded.Close,
+                    visualSize = 38.dp,
+                )
+            }
+
+            if (iconPacks.size > 1) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    iconPacks.forEach { pack ->
+                        LiquidGlassChip(
+                            label = pack.label,
+                            selected = pack.packageName == selectedPackPkg,
+                            onClick = { selectedPackPkg = pack.packageName },
+                            shape = RoundedCornerShape(50),
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+            androidx.compose.material3.OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                placeholder = { Text("Search icon name (e.g. camera, chat)…", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = tokens.accentPrimary) },
+                trailingIcon = {
+                    if (searchQuery.isNotEmpty()) {
+                        IconButton(onClick = { searchQuery = "" }) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Clear search")
+                        }
+                    }
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(50),
+                colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = Color.Transparent,
+                    unfocusedBorderColor = Color.Transparent,
+                    focusedContainerColor = Color.Transparent,
+                    unfocusedContainerColor = Color.Transparent,
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .liquidGlassSurface(
+                        shape = RoundedCornerShape(50),
+                        variant = LiquidGlassVariant.CLEAR_GLASS,
+                        elevation = 6.dp,
+                    ),
+            )
+
+            Spacer(modifier = Modifier.height(12.dp))
+            if (isLoading) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(240.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CircularProgressIndicator(color = tokens.accentPrimary)
+                }
+            } else if (filteredNames.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(180.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "No matching icons in this pack.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            } else {
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(4),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 200.dp, max = 380.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    items(filteredNames.take(360), key = { "${selectedPackPkg}_$it" }) { drawableName ->
+                        IconPackGridTile(
+                            packPackage = selectedPackPkg,
+                            drawableName = drawableName,
+                            loadBitmap = loadIconPackDrawableBitmap,
+                            onClick = { onSelectIcon(selectedPackPkg, drawableName) },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun IconPackBrowserSheet(
+    pack: IconPackInfo,
+    isActive: Boolean,
+    loadIconPackDrawableNames: suspend (String) -> List<String>,
+    loadIconPackDrawableBitmap: suspend (String, String) -> ImageBitmap?,
+    onApplyPack: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val tokens = LocalAliumTokens.current
+    var searchQuery by remember(pack.packageName) { mutableStateOf("") }
+    var drawableNames by remember(pack.packageName) { mutableStateOf<List<String>>(emptyList()) }
+    var isLoading by remember(pack.packageName) { mutableStateOf(true) }
+
+    LaunchedEffect(pack.packageName) {
+        isLoading = true
+        drawableNames = loadIconPackDrawableNames(pack.packageName)
+        isLoading = false
+    }
+
+    val filtered = remember(drawableNames, searchQuery) {
+        val q = searchQuery.trim().lowercase()
+        if (q.isEmpty()) drawableNames else drawableNames.filter { it.lowercase().contains(q) }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 20.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = pack.label,
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = buildString {
+                            append("${drawableNames.size.coerceAtLeast(pack.themedCount)} themed icons")
+                            if (pack.hasMasking) append(" • Adaptive masking")
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    LiquidGlassPillButton(
+                        text = if (isActive) "Active" else "Apply",
+                        variant = if (isActive) LiquidGlassVariant.ACCENT_TINT else LiquidGlassVariant.PRIMARY,
+                        enabled = !isActive,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                        onClick = {
+                            onApplyPack()
+                            onDismiss()
+                        },
+                    )
+                    LiquidGlassIconButton(
+                        onClick = onDismiss,
+                        contentDescription = "Close pack browser",
+                        icon = Icons.Rounded.Close,
+                        visualSize = 40.dp,
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                placeholder = { Text("Search drawables in ${pack.label}…", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = tokens.accentPrimary) },
+                trailingIcon = {
+                    if (searchQuery.isNotEmpty()) {
+                        IconButton(onClick = { searchQuery = "" }) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Clear search")
+                        }
+                    }
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(50),
+                colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = Color.Transparent,
+                    unfocusedBorderColor = Color.Transparent,
+                    focusedContainerColor = Color.Transparent,
+                    unfocusedContainerColor = Color.Transparent,
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .liquidGlassSurface(
+                        shape = RoundedCornerShape(50),
+                        variant = LiquidGlassVariant.CLEAR_GLASS,
+                        elevation = 6.dp,
+                    ),
+            )
+
+            Spacer(modifier = Modifier.height(12.dp))
+            if (isLoading) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(240.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CircularProgressIndicator(color = tokens.accentPrimary)
+                }
+            } else if (filtered.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(180.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "No drawable entries matched your search.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            } else {
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(4),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 200.dp, max = 380.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    items(filtered.take(360), key = { "${pack.packageName}_$it" }) { drawableName ->
+                        IconPackGridTile(
+                            packPackage = pack.packageName,
+                            drawableName = drawableName,
+                            loadBitmap = loadIconPackDrawableBitmap,
+                            onClick = null,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun IconPackGridTile(
+    packPackage: String,
+    drawableName: String,
+    loadBitmap: suspend (String, String) -> ImageBitmap?,
+    onClick: (() -> Unit)?,
+) {
+    val tokens = LocalAliumTokens.current
+    var bmp by remember(packPackage, drawableName) { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(packPackage, drawableName) {
+        bmp = loadBitmap(packPackage, drawableName)
+    }
+
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 76.dp)
+            .liquidGlassSurface(
+                shape = RoundedCornerShape(16.dp),
+                variant = LiquidGlassVariant.CLEAR_GLASS,
+                elevation = 3.dp,
+            )
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .padding(8.dp),
+    ) {
+        Box(
+            modifier = Modifier.size(44.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (bmp != null) {
+                Image(
+                    bitmap = bmp!!,
+                    contentDescription = drawableName,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = drawableName.replace('_', ' '),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+        )
+    }
+}
+

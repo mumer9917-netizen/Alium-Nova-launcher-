@@ -59,11 +59,19 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import com.example.data.ContactsAndStorageHelper
 import com.example.model.InstalledAppInfo
 import com.example.ui.components.AppIconTile
+import com.example.ui.components.LiquidGlassCard
+import com.example.ui.components.LiquidGlassIconButton
+import com.example.ui.components.LiquidGlassPillButton
+import com.example.ui.components.LiquidGlassVariant
+import com.example.ui.components.liquidGlassSurface
 import com.example.ui.theme.LocalAliumTokens
 import com.example.viewmodel.LauncherUiState
+import kotlinx.coroutines.delay
 
 @Composable
 fun GlobalSearchOverlay(
@@ -94,7 +102,10 @@ fun GlobalSearchOverlay(
     }
 
     LaunchedEffect(query, state.contactsPermissionGranted) {
-        if (state.contactsPermissionGranted) {
+        if (!state.contactsPermissionGranted || query.isBlank()) {
+            onSearchContacts("")
+        } else {
+            delay(150L)
             onSearchContacts(query)
         }
     }
@@ -149,10 +160,13 @@ fun GlobalSearchOverlay(
                 }
                 .padding(top = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Close search")
-            }
+            LiquidGlassIconButton(
+                onClick = onBack,
+                contentDescription = "Close search",
+                icon = Icons.AutoMirrored.Rounded.ArrowBack,
+            )
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
@@ -172,12 +186,20 @@ fun GlobalSearchOverlay(
                     }
                 },
                 singleLine = true,
-                shape = RoundedCornerShape(24.dp),
+                shape = RoundedCornerShape(50),
                 colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = tokens.accentPrimary,
-                    unfocusedBorderColor = tokens.glassBorder,
+                    focusedBorderColor = Color.Transparent,
+                    unfocusedBorderColor = Color.Transparent,
+                    focusedContainerColor = Color.Transparent,
+                    unfocusedContainerColor = Color.Transparent,
                 ),
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .liquidGlassSurface(
+                        shape = RoundedCornerShape(50),
+                        variant = LiquidGlassVariant.CLEAR_GLASS,
+                        elevation = 8.dp,
+                    ),
             )
         }
 
@@ -188,18 +210,18 @@ fun GlobalSearchOverlay(
         ) {
             if (quickMath != null) {
                 item {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(tokens.accentPrimary.copy(alpha = 0.14f))
-                            .border(1.dp, tokens.accentPrimary.copy(alpha = 0.4f), RoundedCornerShape(18.dp))
-                            .padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                    LiquidGlassCard(
+                        shape = RoundedCornerShape(22.dp),
+                        variant = LiquidGlassVariant.ACCENT_TINT,
+                        elevation = 6.dp,
+                        contentPadding = PaddingValues(14.dp),
+                        modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Icon(Icons.Rounded.Calculate, contentDescription = null, tint = tokens.accentPrimary)
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Text("= $quickMath", style = MaterialTheme.typography.titleLarge)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Rounded.Calculate, contentDescription = null, tint = tokens.accentPrimary)
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Text("= $quickMath", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold))
+                        }
                     }
                 }
             }
@@ -238,34 +260,38 @@ fun GlobalSearchOverlay(
             // Contacts section
             if (!state.contactsPermissionGranted) {
                 item {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(MaterialTheme.colorScheme.surface)
-                            .border(1.dp, tokens.glassBorder, RoundedCornerShape(18.dp))
-                            .padding(14.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
+                    LiquidGlassCard(
+                        shape = RoundedCornerShape(22.dp),
+                        elevation = 6.dp,
+                        contentPadding = PaddingValues(14.dp),
+                        modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                            Icon(Icons.Rounded.Contacts, contentDescription = null, tint = tokens.accentPrimary)
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column {
-                                Text("Search Contacts", style = MaterialTheme.typography.titleMedium)
-                                Spacer(modifier = Modifier.height(2.dp))
-                                Text(
-                                    "Call or message people straight from search",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                Icon(Icons.Rounded.Contacts, contentDescription = null, tint = tokens.accentPrimary)
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column {
+                                    Text("Search Contacts", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold))
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        "Call or message people straight from search",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
                             }
-                        }
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Button(onClick = {
-                            contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
-                        }) {
-                            Text("Enable", maxLines = 1)
+                            Spacer(modifier = Modifier.width(12.dp))
+                            LiquidGlassPillButton(
+                                text = "Enable",
+                                variant = LiquidGlassVariant.PRIMARY,
+                                onClick = {
+                                    contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
+                                },
+                            )
                         }
                     }
                 }
@@ -274,37 +300,49 @@ fun GlobalSearchOverlay(
                     Text("Contacts", style = MaterialTheme.typography.labelMedium, color = tokens.accentPrimary)
                 }
                 items(state.searchContacts, key = { "${it.id}_${it.phoneNumber}" }) { contact ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(MaterialTheme.colorScheme.surface)
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
+                    LiquidGlassCard(
+                        shape = RoundedCornerShape(20.dp),
+                        elevation = 5.dp,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                        modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                contact.name,
-                                style = MaterialTheme.typography.titleMedium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                contact.phoneNumber,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Row {
-                            IconButton(onClick = { ContactsAndStorageHelper.dialContact(context, contact.phoneNumber) }) {
-                                Icon(Icons.Rounded.Call, contentDescription = "Call ${contact.name}", tint = tokens.accentPrimary)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    contact.name,
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    contact.phoneNumber,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                             }
-                            IconButton(onClick = { ContactsAndStorageHelper.smsContact(context, contact.phoneNumber) }) {
-                                Icon(Icons.Rounded.Sms, contentDescription = "Message ${contact.name}", tint = tokens.accentSecondary)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                LiquidGlassIconButton(
+                                    onClick = { ContactsAndStorageHelper.dialContact(context, contact.phoneNumber) },
+                                    contentDescription = "Call ${contact.name}",
+                                    icon = Icons.Rounded.Call,
+                                    visualSize = 40.dp,
+                                    variant = LiquidGlassVariant.ACCENT_TINT,
+                                    tint = tokens.accentPrimary,
+                                )
+                                LiquidGlassIconButton(
+                                    onClick = { ContactsAndStorageHelper.smsContact(context, contact.phoneNumber) },
+                                    contentDescription = "Message ${contact.name}",
+                                    icon = Icons.Rounded.Sms,
+                                    visualSize = 40.dp,
+                                    tint = tokens.accentSecondary,
+                                )
                             }
                         }
                     }
@@ -317,24 +355,25 @@ fun GlobalSearchOverlay(
                     Text("System Settings", style = MaterialTheme.typography.labelMedium, color = tokens.accentPrimary)
                 }
                 items(matchedSettings, key = { it.action }) { shortcut ->
-                    Row(
+                    LiquidGlassCard(
+                        shape = RoundedCornerShape(18.dp),
+                        elevation = 4.dp,
+                        contentPadding = PaddingValues(14.dp),
+                        onClick = { onOpenSystemSettings(shortcut.action) },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 52.dp)
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(MaterialTheme.colorScheme.surface)
-                            .clickable { onOpenSystemSettings(shortcut.action) }
-                            .padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                            .heightIn(min = 52.dp),
                     ) {
-                        Icon(Icons.Rounded.Settings, contentDescription = null, tint = tokens.accentPrimary)
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Text(
-                            shortcut.title,
-                            style = MaterialTheme.typography.bodyLarge,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Rounded.Settings, contentDescription = null, tint = tokens.accentPrimary)
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Text(
+                                shortcut.title,
+                                style = MaterialTheme.typography.bodyLarge,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
             }
@@ -342,24 +381,26 @@ fun GlobalSearchOverlay(
             // Google Web Search
             if (query.isNotBlank()) {
                 item {
-                    Row(
+                    LiquidGlassCard(
+                        shape = RoundedCornerShape(20.dp),
+                        variant = LiquidGlassVariant.ACCENT_TINT,
+                        elevation = 5.dp,
+                        contentPadding = PaddingValues(14.dp),
+                        onClick = { onWebSearch(query) },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 52.dp)
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(MaterialTheme.colorScheme.surface)
-                            .clickable { onWebSearch(query) }
-                            .padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                            .heightIn(min = 52.dp),
                     ) {
-                        Icon(Icons.Rounded.Public, contentDescription = null, tint = tokens.accentSecondary)
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Text(
-                            "Search Google for \"$query\"",
-                            style = MaterialTheme.typography.bodyLarge,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Rounded.Public, contentDescription = null, tint = tokens.accentSecondary)
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Text(
+                                "Search Google for \"$query\"",
+                                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
             }

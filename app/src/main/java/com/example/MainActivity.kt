@@ -37,6 +37,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -71,7 +72,9 @@ import com.example.ui.components.AppPickerDialog
 import com.example.ui.components.ControlCenterSheet
 import com.example.ui.components.FolderPopupDialog
 import com.example.ui.components.FramedAppIconBitmap
+import com.example.ui.components.LocalIconCacheVersion
 import com.example.ui.components.LockedAppAuthDialog
+import com.example.ui.components.PerAppIconPackPickerSheet
 import com.example.ui.components.RenameShortcutDialog
 import com.example.ui.components.TransitionEffectsPickerSheet
 import com.example.ui.components.WidgetPickerSheet
@@ -92,7 +95,10 @@ import com.example.viewmodel.LauncherDestination
 import com.example.viewmodel.LauncherDragState
 import com.example.viewmodel.LauncherUiState
 import com.example.viewmodel.LauncherViewModel
+import kotlinx.coroutines.flow.StateFlow
 import kotlin.math.roundToInt
+
+private const val REQUEST_CODE_CONFIGURE_WIDGET = 4102
 
 class MainActivity : ComponentActivity() {
 
@@ -101,6 +107,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        handleIncomingIconPackIntent(intent)
         setContent {
             val state by viewModel.uiState.collectAsStateWithLifecycle()
             AliumNovaRoot(
@@ -123,14 +130,48 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        setIntent(intent)
         if (intent.hasCategory(Intent.CATEGORY_HOME)) {
             viewModel.returnHome()
+        }
+        handleIncomingIconPackIntent(intent)
+    }
+
+    private fun handleIncomingIconPackIntent(intent: Intent?) {
+        if (intent == null) return
+        val action = intent.action ?: return
+        val isApplyAction = action == "com.alium.launcher.APPLY_ICON_PACK" ||
+            action == "com.novalauncher.APPLY_ICON_THEME" ||
+            action == "org.adw.launcher.SET_THEME" ||
+            action == "com.anddoes.launcher.SET_THEME"
+        if (!isApplyAction) return
+        val pkg = listOf(
+            "com.alium.launcher.extra.ICON_PACK_PACKAGE",
+            "icon_pack_package",
+            "com.novalauncher.extra.ICON_THEME_PACKAGE",
+            "com.anddoes.launcher.THEME_PACKAGE_NAME",
+            "theme_package_name",
+            "package_name",
+            Intent.EXTRA_PACKAGE_NAME,
+        ).firstNotNullOfOrNull { key ->
+            intent.getStringExtra(key)?.trim()?.takeIf { it.isNotEmpty() }
+        }
+        if (pkg != null) {
+            viewModel.applyExternalIconPackFromIntent(pkg)
         }
     }
 
     override fun onResume() {
         super.onResume()
         viewModel.refreshSystemCapabilities()
+    }
+
+    @Deprecated("Required for AppWidgetHost.startAppWidgetConfigureActivityForResult")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQUEST_CODE_CONFIGURE_WIDGET) {
+            viewModel.completePendingSystemWidgetConfigure(resultCode == Activity.RESULT_OK)
+        }
     }
 }
 
@@ -198,6 +239,22 @@ private fun AliumNovaRoot(
         }
     }
 
+    LaunchedEffect(state.pendingConfigureWidgetProvider, state.pendingConfigureWidgetId) {
+        val provider = state.pendingConfigureWidgetProvider
+        val widgetId = state.pendingConfigureWidgetId
+        if (provider != null && widgetId != null) {
+            val hostActivity = context as? Activity
+            val started = hostActivity != null && viewModel.widgetHost.startConfigureActivity(
+                activity = hostActivity,
+                appWidgetId = widgetId,
+                requestCode = REQUEST_CODE_CONFIGURE_WIDGET,
+            )
+            if (!started) {
+                viewModel.completePendingSystemWidgetConfigure(false)
+            }
+        }
+    }
+
     LaunchedEffect(state.statusBannerMessage) {
         val msg = state.statusBannerMessage
         if (!msg.isNullOrBlank()) {
@@ -206,6 +263,7 @@ private fun AliumNovaRoot(
         }
     }
 
+    CompositionLocalProvider(LocalIconCacheVersion provides state.iconConfigVersion) {
     AliumNovaTheme(
         preset = state.settings.themePreset,
         diyTheme = state.settings.diyTheme,
@@ -235,7 +293,7 @@ private fun AliumNovaRoot(
                                         pressedChange.consume()
                                     } else if (event.type == PointerEventType.Release) {
                                         val releasePos = event.changes.firstOrNull()?.position
-                                            ?: drag.pointerInRoot
+                                            ?: viewModel.dragPointerInRoot.value
                                         resolveLauncherDrop(
                                             dropPos = releasePos,
                                             visualLiftPx = dragLiftPx,
@@ -254,10 +312,8 @@ private fun AliumNovaRoot(
                 WallpaperBackdrop(
                     wallpaperId = state.settings.wallpaperId,
                     customWallpaperUri = state.settings.customWallpaperUri,
-                    liveEffect = state.settings.liveWallpaperEffect,
                     dimAlpha = state.settings.wallpaperDim,
                     diyTheme = state.settings.diyTheme,
-                    pausedLiveWallpaper = state.destination != LauncherDestination.HOME,
                 )
 
                 val showHomeBase = state.destination == LauncherDestination.HOME ||
@@ -268,6 +324,7 @@ private fun AliumNovaRoot(
                 if (showHomeBase) {
                     HomeWorkspaceScreen(
                         state = state,
+                        dragPointerFlow = viewModel.dragPointerInRoot,
                         widgetHost = viewModel.widgetHost,
                         dropTargets = dropTargets,
                         loadIcon = viewModel::loadIconBitmap,
@@ -308,11 +365,11 @@ private fun AliumNovaRoot(
                 AnimatedVisibility(
                     visible = state.destination == LauncherDestination.APP_DRAWER,
                     enter = slideInVertically(
-                        animationSpec = tween(115, easing = FastOutSlowInEasing),
-                    ) { (it * 0.28f).roundToInt() } + fadeIn(tween(95)),
+                        animationSpec = tween(95, easing = FastOutSlowInEasing),
+                    ) { (it * 0.22f).roundToInt() } + fadeIn(tween(80)),
                     exit = slideOutVertically(
-                        animationSpec = tween(105, easing = FastOutSlowInEasing),
-                    ) { (it * 0.24f).roundToInt() } + fadeOut(tween(85)),
+                        animationSpec = tween(85, easing = FastOutSlowInEasing),
+                    ) { (it * 0.18f).roundToInt() } + fadeOut(tween(75)),
                     label = "app_drawer_overlay",
                 ) {
                     AppDrawerScreen(
@@ -335,11 +392,11 @@ private fun AliumNovaRoot(
                 AnimatedVisibility(
                     visible = state.destination == LauncherDestination.GLOBAL_SEARCH,
                     enter = slideInVertically(
-                        animationSpec = tween(110, easing = FastOutSlowInEasing),
-                    ) { (it * 0.22f).roundToInt() } + fadeIn(tween(90)),
+                        animationSpec = tween(90, easing = FastOutSlowInEasing),
+                    ) { (it * 0.18f).roundToInt() } + fadeIn(tween(80)),
                     exit = slideOutVertically(
-                        animationSpec = tween(100, easing = FastOutSlowInEasing),
-                    ) { (it * 0.20f).roundToInt() } + fadeOut(tween(80)),
+                        animationSpec = tween(85, easing = FastOutSlowInEasing),
+                    ) { (it * 0.16f).roundToInt() } + fadeOut(tween(75)),
                     label = "global_search_overlay",
                 ) {
                     GlobalSearchOverlay(
@@ -361,8 +418,8 @@ private fun AliumNovaRoot(
                         transitionSpec = {
                             (scaleIn(
                                 initialScale = 0.97f,
-                                animationSpec = tween(120, easing = FastOutSlowInEasing),
-                            ) + fadeIn(tween(110))) togetherWith fadeOut(tween(90))
+                                animationSpec = tween(110, easing = FastOutSlowInEasing),
+                            ) + fadeIn(tween(95))) togetherWith fadeOut(tween(80))
                         },
                         label = "secondary_destination",
                     ) { destination ->
@@ -371,14 +428,16 @@ private fun AliumNovaRoot(
                                 state = state,
                                 loadIcon = viewModel::loadIconBitmap,
                                 getCachedIcon = viewModel::getCachedIconSync,
+                                loadPackOwnIcon = viewModel::loadPackOwnIcon,
+                                loadIconPackPreviews = viewModel::loadIconPackPreviews,
+                                loadIconPackDrawableNames = viewModel::loadIconPackDrawableNames,
+                                loadIconPackDrawableBitmap = viewModel::loadIconPackDrawableBitmap,
                                 onBack = { viewModel.navigateTo(LauncherDestination.HOME) },
+                                onRefreshIconPacks = viewModel::refreshAppsAndIconPacks,
                                 onApplyTheme = viewModel::applyThemePreset,
                                 onSaveDiyTheme = viewModel::saveAndApplyDiyTheme,
                                 onSelectBuiltInWallpaper = viewModel::selectBuiltInWallpaper,
                                 onSelectCustomWallpaperUri = viewModel::selectCustomWallpaper,
-                                onSelectLiveWallpaper = { effect ->
-                                    viewModel.updateSettings { it.copy(liveWallpaperEffect = effect) }
-                                },
                                 onApplyWallpaperToSystem = viewModel::applyBuiltInWallpaperToSystem,
                                 onUpdateSettings = viewModel::updateSettings,
                                 onSelectIconPack = viewModel::selectIconPack,
@@ -437,6 +496,7 @@ private fun AliumNovaRoot(
                 if (activeDrag != null) {
                     FloatingDragIconOverlay(
                         dragState = activeDrag,
+                        dragPointerFlow = viewModel.dragPointerInRoot,
                         state = state,
                         loadIcon = viewModel::loadIconBitmap,
                         getCachedIcon = viewModel::getCachedIconSync,
@@ -477,6 +537,7 @@ private fun AliumNovaRoot(
                 isInDock = inDock,
                 isLocked = isLocked,
                 hasCustomIcon = hasCustomIcon,
+                hasInstalledIconPacks = state.iconPacks.isNotEmpty(),
                 dockSwipeUpAppLabel = dockSwipeAppLabel,
                 quickShortcuts = state.contextAppShortcuts,
                 onDismiss = { viewModel.showAppContextMenu(null) },
@@ -498,6 +559,11 @@ private fun AliumNovaRoot(
                     null
                 },
                 onChangeCustomIcon = { viewModel.setCustomIconTargetKey(contextApp.componentKey) },
+                onChooseIconFromPack = if (state.iconPacks.isNotEmpty()) {
+                    { viewModel.setIconPackPickerTargetKey(contextApp.componentKey) }
+                } else {
+                    null
+                },
                 onResetCustomIcon = if (hasCustomIcon) {
                     {
                         viewModel.setPerAppCustomIcon(contextApp.componentKey, null)
@@ -539,6 +605,23 @@ private fun AliumNovaRoot(
                 onToggleLockApp = { viewModel.toggleAppLocked(contextApp.packageName) },
                 onHideApp = { viewModel.toggleAppHidden(contextApp.packageName) },
                 onUninstall = { viewModel.uninstallApp(contextApp) },
+            )
+        }
+
+        // Per-App Icon Pack Picker Sheet
+        val packPickerTargetKey = state.iconPackPickerTargetKey
+        if (packPickerTargetKey != null && state.iconPacks.isNotEmpty()) {
+            val targetApp = state.visibleApps.firstOrNull { it.componentKey == packPickerTargetKey }
+            PerAppIconPackPickerSheet(
+                appLabel = targetApp?.label ?: "App",
+                iconPacks = state.iconPacks,
+                initialPackPackage = state.settings.selectedIconPackPackage,
+                loadIconPackDrawableNames = viewModel::loadIconPackDrawableNames,
+                loadIconPackDrawableBitmap = viewModel::loadIconPackDrawableBitmap,
+                onSelectIcon = { packPkg, drawableName ->
+                    viewModel.setPerAppIconFromPack(packPickerTargetKey, packPkg, drawableName)
+                },
+                onDismiss = { viewModel.setIconPackPickerTargetKey(null) },
             )
         }
 
@@ -600,6 +683,7 @@ private fun AliumNovaRoot(
                     folderStyle = state.settings.folderStyle,
                     folderColumns = state.settings.folderColumns,
                     loadIcon = viewModel::loadIconBitmap,
+                    getCachedIcon = viewModel::getCachedIconSync,
                     onDismiss = { viewModel.openFolder(null) },
                     onLaunchApp = { app -> viewModel.launchApp(app, hostView = hostView) },
                     onRemoveApp = { key -> viewModel.removeAppFromFolder(folder.id, key) },
@@ -686,6 +770,7 @@ private fun AliumNovaRoot(
             )
         }
     }
+    }
 }
 
 private fun resolveLauncherDrop(
@@ -760,6 +845,7 @@ private fun resolveLauncherDrop(
 @Composable
 private fun FloatingDragIconOverlay(
     dragState: LauncherDragState,
+    dragPointerFlow: StateFlow<Offset>,
     state: LauncherUiState,
     loadIcon: suspend (String, String) -> ImageBitmap?,
     getCachedIcon: ((String, String) -> ImageBitmap?)?,
@@ -770,8 +856,7 @@ private fun FloatingDragIconOverlay(
     val iconSize = (state.settings.iconSizeDp + 6).dp
     val halfPx = with(density) { iconSize.toPx() / 2f }
     val liftOffsetPx = with(density) { 28.dp.toPx() }
-    val xPx = (dragState.pointerInRoot.x - halfPx).roundToInt()
-    val yPx = (dragState.pointerInRoot.y - halfPx - liftOffsetPx).roundToInt()
+    val pointerInRoot by dragPointerFlow.collectAsStateWithLifecycle()
 
     var popped by remember(dragState.app?.componentKey, dragState.desktopItemId) { mutableStateOf(false) }
     LaunchedEffect(dragState.app?.componentKey, dragState.desktopItemId) {
@@ -783,13 +868,17 @@ private fun FloatingDragIconOverlay(
         label = "floating_drag_scale",
     )
 
-    var bitmap by remember(dragState.app?.componentKey) {
+    val iconCacheVersion = LocalIconCacheVersion.current
+    var bitmap by remember(dragState.app?.componentKey, iconCacheVersion) {
         mutableStateOf(
             dragState.app?.let { getCachedIcon?.invoke(it.packageName, it.activityName) },
         )
     }
-    LaunchedEffect(dragState.app?.componentKey) {
-        if (bitmap == null) {
+    LaunchedEffect(dragState.app?.componentKey, iconCacheVersion) {
+        val cached = dragState.app?.let { getCachedIcon?.invoke(it.packageName, it.activityName) }
+        if (cached != null) {
+            if (bitmap !== cached) bitmap = cached
+        } else {
             val app = dragState.app
             bitmap = if (app != null) loadIcon(app.packageName, app.activityName) else null
         }
@@ -797,7 +886,12 @@ private fun FloatingDragIconOverlay(
 
     Box(
         modifier = modifier
-            .offset { IntOffset(xPx, yPx) }
+            .offset {
+                IntOffset(
+                    x = (pointerInRoot.x - halfPx).roundToInt(),
+                    y = (pointerInRoot.y - halfPx - liftOffsetPx).roundToInt(),
+                )
+            }
             .scale(dragScale)
             .size(iconSize + 10.dp)
             .shadow(16.dp, iconShapeFor(state.settings.iconShape))

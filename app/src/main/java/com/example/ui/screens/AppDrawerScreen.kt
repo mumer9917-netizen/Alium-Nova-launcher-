@@ -6,7 +6,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,11 +17,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -31,27 +33,28 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.FolderSpecial
+import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material.icons.rounded.ViewCarousel
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -65,6 +68,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -81,15 +85,26 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.model.DrawerLayoutMode
 import com.example.model.InstalledAppInfo
 import com.example.model.SmartCategory
+import com.example.model.isNewInstallActive
+import com.example.model.nextNewBadgeExpiryMillis
 import com.example.ui.components.AppIconTile
+import com.example.ui.components.LiquidGlassCard
+import com.example.ui.components.LiquidGlassChip
+import com.example.ui.components.LiquidGlassIconButton
+import com.example.ui.components.LiquidGlassVariant
+import com.example.ui.components.liquidGlassSurface
 import com.example.ui.components.pagerTransitionEffect
 import com.example.ui.theme.LocalAliumTokens
 import com.example.viewmodel.LauncherDestination
 import com.example.viewmodel.LauncherUiState
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -110,8 +125,34 @@ fun AppDrawerScreen(
     val settings = state.settings
     val tokens = LocalAliumTokens.current
     var searchQuery by remember { mutableStateOf("") }
+    var debouncedQuery by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf<SmartCategory?>(null) }
     val searchFocusRequester = remember { FocusRequester() }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var isResumed by remember {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+    }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, _ ->
+            val resumed = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+            isResumed = resumed
+            if (resumed) {
+                nowMillis = System.currentTimeMillis()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    LaunchedEffect(state.visibleApps, settings.seenPackages, nowMillis, isResumed) {
+        if (!isResumed) return@LaunchedEffect
+        val nextExpiry = nextNewBadgeExpiryMillis(state.visibleApps, settings.seenPackages, nowMillis)
+        if (nextExpiry != null) {
+            delay((nextExpiry - nowMillis + 50L).coerceAtLeast(50L))
+            nowMillis = System.currentTimeMillis()
+        }
+    }
 
     LaunchedEffect(settings.autoOpenDrawerSearch) {
         if (settings.autoOpenDrawerSearch) {
@@ -122,18 +163,33 @@ fun AppDrawerScreen(
         }
     }
 
+    LaunchedEffect(searchQuery) {
+        if (searchQuery.isBlank()) {
+            debouncedQuery = ""
+        } else {
+            delay(120L)
+            debouncedQuery = searchQuery
+        }
+    }
+
     BackHandler(enabled = selectedCategory != null) {
         selectedCategory = null
     }
 
-    val filteredApps = remember(state.visibleApps, searchQuery) {
-        val trimmed = searchQuery.trim()
+    val indexedApps = remember(state.visibleApps) {
+        state.visibleApps.map(::buildIndexedApp)
+    }
+
+    val filteredApps = remember(state.visibleApps, indexedApps, debouncedQuery) {
+        val trimmed = debouncedQuery.trim().lowercase()
         if (trimmed.isBlank()) state.visibleApps
-        else state.visibleApps.filter { matchesFuzzyAppQuery(it, trimmed) }
+        else indexedApps.mapNotNull { entry ->
+            if (matchesIndexedAppQuery(entry, trimmed)) entry.app else null
+        }
     }
 
     val drawerBgColor = MaterialTheme.colorScheme.background.copy(
-        alpha = settings.drawerTransparency.coerceIn(0.65f, 0.98f),
+        alpha = settings.drawerTransparency.coerceIn(0.68f, 0.98f),
     )
     val density = LocalDensity.current
     val closeSwipeThresholdPx = with(density) { 54.dp.toPx() }
@@ -186,9 +242,18 @@ fun AppDrawerScreen(
             .padding(horizontal = 16.dp)
             .testTag("app_drawer_screen"),
     ) {
+        Spacer(modifier = Modifier.height(10.dp))
+
+        // Liquid Glass Unified Search Pill Header
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .heightIn(min = 58.dp)
+                .liquidGlassSurface(
+                    shape = RoundedCornerShape(50),
+                    variant = LiquidGlassVariant.CLEAR_GLASS,
+                    elevation = 8.dp,
+                )
                 .pointerInput(Unit) {
                     var totalDy = 0f
                     var dismissed = false
@@ -206,88 +271,137 @@ fun AppDrawerScreen(
                         },
                     )
                 }
-                .padding(top = 8.dp),
+                .padding(horizontal = 6.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconButton(onClick = onBack) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = "Back to home",
-                    tint = MaterialTheme.colorScheme.onBackground,
-                )
-            }
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = { searchQuery = it },
-                placeholder = {
-                    Text(
-                        text = "Search apps or initials (e.g. wa)…",
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                },
-                leadingIcon = {
-                    Icon(Icons.Rounded.Search, contentDescription = null, tint = tokens.accentPrimary)
-                },
-                trailingIcon = {
-                    if (searchQuery.isNotEmpty()) {
-                        IconButton(onClick = { searchQuery = "" }) {
-                            Icon(Icons.Rounded.Close, contentDescription = "Clear search")
-                        }
-                    }
-                },
-                singleLine = true,
-                shape = RoundedCornerShape(24.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = tokens.accentPrimary,
-                    unfocusedBorderColor = tokens.glassBorder,
-                    focusedContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.7f),
-                    unfocusedContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.55f),
-                ),
+            LiquidGlassIconButton(
+                onClick = onBack,
+                contentDescription = "Back to home",
+                icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                visualSize = 40.dp,
+                tint = MaterialTheme.colorScheme.onBackground,
+            )
+
+            Row(
                 modifier = Modifier
                     .weight(1f)
-                    .focusRequester(searchFocusRequester)
-                    .testTag("drawer_search_input"),
-            )
-            Spacer(modifier = Modifier.width(4.dp))
-            IconButton(onClick = { onNavigate(LauncherDestination.HIDDEN_VAULT) }) {
+                    .heightIn(min = 48.dp)
+                    .padding(horizontal = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Icon(
-                    imageVector = Icons.Rounded.Lock,
-                    contentDescription = "Hidden Apps Vault",
+                    imageVector = Icons.Rounded.Search,
+                    contentDescription = null,
                     tint = tokens.accentPrimary,
+                    modifier = Modifier.size(19.dp),
                 )
+                Spacer(modifier = Modifier.width(8.dp))
+                Box(
+                    modifier = Modifier.weight(1f),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    if (searchQuery.isEmpty()) {
+                        Text(
+                            text = "Search apps or initials…",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    BasicTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(
+                            color = MaterialTheme.colorScheme.onSurface,
+                        ),
+                        cursorBrush = SolidColor(tokens.accentPrimary),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(searchFocusRequester)
+                            .testTag("drawer_search_input"),
+                    )
+                }
+                if (searchQuery.isNotEmpty()) {
+                    IconButton(onClick = { searchQuery = "" }) {
+                        Icon(
+                            Icons.Rounded.Close,
+                            contentDescription = "Clear search",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .liquidGlassSurface(
+                                shape = RoundedCornerShape(50),
+                                variant = LiquidGlassVariant.ACCENT_TINT,
+                                elevation = 2.dp,
+                            )
+                            .padding(horizontal = 9.dp, vertical = 3.dp),
+                    ) {
+                        Text(
+                            text = "${filteredApps.size}",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = tokens.accentPrimary,
+                        )
+                    }
+                }
             }
-            IconButton(onClick = { onNavigate(LauncherDestination.SETTINGS) }) {
-                Icon(
-                    imageVector = Icons.Rounded.Settings,
-                    contentDescription = "Launcher Settings",
-                    tint = MaterialTheme.colorScheme.onBackground,
-                )
-            }
+
+            LiquidGlassIconButton(
+                onClick = { onNavigate(LauncherDestination.HIDDEN_VAULT) },
+                contentDescription = "Hidden Apps Vault",
+                icon = Icons.Rounded.Lock,
+                visualSize = 40.dp,
+                tint = tokens.accentPrimary,
+            )
+            LiquidGlassIconButton(
+                onClick = { onNavigate(LauncherDestination.SETTINGS) },
+                contentDescription = "Launcher Settings",
+                icon = Icons.Rounded.Settings,
+                visualSize = 40.dp,
+                tint = MaterialTheme.colorScheme.onBackground,
+            )
         }
 
         Spacer(modifier = Modifier.height(10.dp))
 
+        // Liquid Glass Segmented Drawer Mode Switcher
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                .liquidGlassSurface(
+                    shape = RoundedCornerShape(20.dp),
+                    variant = LiquidGlassVariant.CLEAR_GLASS,
+                    elevation = 6.dp,
+                )
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             DrawerLayoutMode.entries.forEach { mode ->
                 val selected = settings.drawerLayoutMode == mode
-                FilterChip(
+                val (modeIcon, tabLabel) = when (mode) {
+                    DrawerLayoutMode.VERTICAL_GRID -> Icons.Rounded.Apps to "All Apps"
+                    DrawerLayoutMode.PAGED_3D -> Icons.Rounded.ViewCarousel to "Paged 3D"
+                    DrawerLayoutMode.SMART_FOLDERS -> Icons.Rounded.GridView to "Folders"
+                }
+                LiquidGlassChip(
+                    label = tabLabel,
                     selected = selected,
+                    icon = modeIcon,
+                    iconSize = 15.dp,
+                    shape = RoundedCornerShape(16.dp),
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 10.dp),
                     onClick = {
                         selectedCategory = null
                         onSelectLayoutMode(mode)
                     },
-                    label = { Text(mode.title, maxLines = 1) },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = tokens.accentPrimary.copy(alpha = 0.22f),
-                        selectedLabelColor = tokens.accentPrimary,
-                    ),
-                    modifier = Modifier.testTag("drawer_mode_${mode.name}"),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("drawer_mode_${mode.name}"),
                 )
             }
         }
@@ -297,40 +411,63 @@ fun AppDrawerScreen(
             settings.drawerLayoutMode != DrawerLayoutMode.SMART_FOLDERS &&
             state.frequentApps.isNotEmpty()
         ) {
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = "Frequent (hold & drag to Home)",
-                style = MaterialTheme.typography.labelMedium,
-                color = tokens.accentPrimary,
-                modifier = Modifier.padding(horizontal = 4.dp),
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                contentPadding = PaddingValues(horizontal = 4.dp),
+            Spacer(modifier = Modifier.height(10.dp))
+            LiquidGlassCard(
+                shape = RoundedCornerShape(22.dp),
+                elevation = 6.dp,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                modifier = Modifier.fillMaxWidth(),
             ) {
-                items(state.frequentApps, key = { "freq_${it.componentKey}" }) { app ->
-                    DrawerDraggableAppTile(
-                        app = app,
-                        iconSize = 48.dp,
-                        state = state,
-                        loadIcon = loadIcon,
-                        getCachedIcon = getCachedIcon,
-                        onLaunchApp = onLaunchApp,
-                        onLongPressApp = onLongPressApp,
-                        onStartDragFromDrawer = onStartDragFromDrawer,
-                        labelColor = MaterialTheme.colorScheme.onBackground,
-                        modifier = Modifier.width(68.dp),
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "FREQUENT APPS",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.8.sp,
+                        ),
+                        color = tokens.accentPrimary,
                     )
+                    Text(
+                        text = "Hold & drag to Home",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    items(state.frequentApps, key = { "freq_${it.componentKey}" }) { app ->
+                        DrawerDraggableAppTile(
+                            app = app,
+                            iconSize = 46.dp,
+                            nowMillis = nowMillis,
+                            state = state,
+                            loadIcon = loadIcon,
+                            getCachedIcon = getCachedIcon,
+                            onLaunchApp = onLaunchApp,
+                            onLongPressApp = onLongPressApp,
+                            onStartDragFromDrawer = onStartDragFromDrawer,
+                            labelColor = MaterialTheme.colorScheme.onBackground,
+                            modifier = Modifier.width(68.dp),
+                        )
+                    }
                 }
             }
             Spacer(modifier = Modifier.height(8.dp))
+        } else {
+            Spacer(modifier = Modifier.height(6.dp))
         }
 
-        if (searchQuery.isNotBlank()) {
+        if (debouncedQuery.isNotBlank()) {
             VerticalAppGrid(
                 apps = filteredApps,
                 columns = settings.drawerColumns,
+                nowMillis = nowMillis,
                 state = state,
                 loadIcon = loadIcon,
                 getCachedIcon = getCachedIcon,
@@ -345,6 +482,7 @@ fun AppDrawerScreen(
                     VerticalAppGridWithFastScroller(
                         apps = filteredApps,
                         columns = settings.drawerColumns,
+                        nowMillis = nowMillis,
                         state = state,
                         loadIcon = loadIcon,
                         getCachedIcon = getCachedIcon,
@@ -359,6 +497,7 @@ fun AppDrawerScreen(
                     Paged3DAppDrawer(
                         apps = filteredApps,
                         columns = settings.drawerColumns,
+                        nowMillis = nowMillis,
                         state = state,
                         loadIcon = loadIcon,
                         getCachedIcon = getCachedIcon,
@@ -374,6 +513,7 @@ fun AppDrawerScreen(
                         smartFolders = state.smartFolders,
                         selectedCategory = selectedCategory,
                         onSelectCategory = { selectedCategory = it },
+                        nowMillis = nowMillis,
                         state = state,
                         loadIcon = loadIcon,
                         getCachedIcon = getCachedIcon,
@@ -392,6 +532,7 @@ fun AppDrawerScreen(
 private fun DrawerDraggableAppTile(
     app: InstalledAppInfo,
     iconSize: Dp,
+    nowMillis: Long,
     state: LauncherUiState,
     loadIcon: suspend (String, String) -> ImageBitmap?,
     getCachedIcon: ((String, String) -> ImageBitmap?)?,
@@ -406,11 +547,12 @@ private fun DrawerDraggableAppTile(
     val viewConfig = LocalViewConfiguration.current
     val dragThresholdPx = with(LocalDensity.current) { 10.dp.toPx() }
     var tileBounds by remember(app.componentKey) { mutableStateOf(Rect.Zero) }
-    val isNew = remember(app.packageName, settings.seenPackages, app.firstInstallTime) {
-        app.packageName !in settings.seenPackages &&
-            app.firstInstallTime > 0L &&
-            (System.currentTimeMillis() - app.firstInstallTime) < 48L * 3600L * 1000L
-    }
+    val isNew = isNewInstallActive(
+        packageName = app.packageName,
+        seenPackages = settings.seenPackages,
+        firstInstallTime = app.firstInstallTime,
+        nowMillis = nowMillis,
+    )
 
     Box(
         modifier = modifier
@@ -473,7 +615,7 @@ private fun DrawerDraggableAppTile(
                     }
                 }
             },
-        contentAlignment = Alignment.Center,
+        contentAlignment = Alignment.TopCenter,
     ) {
         AppIconTile(
             app = app,
@@ -502,6 +644,7 @@ private fun DrawerDraggableAppTile(
 private fun VerticalAppGrid(
     apps: List<InstalledAppInfo>,
     columns: Int,
+    nowMillis: Long,
     state: LauncherUiState,
     loadIcon: suspend (String, String) -> ImageBitmap?,
     getCachedIcon: ((String, String) -> ImageBitmap?)?,
@@ -524,13 +667,14 @@ private fun VerticalAppGrid(
         columns = GridCells.Fixed(columns.coerceIn(4, 5)),
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         items(apps, key = { it.componentKey }) { app ->
             DrawerDraggableAppTile(
                 app = app,
                 iconSize = state.settings.iconSizeDp.dp,
+                nowMillis = nowMillis,
                 state = state,
                 loadIcon = loadIcon,
                 getCachedIcon = getCachedIcon,
@@ -547,6 +691,7 @@ private fun VerticalAppGrid(
 private fun VerticalAppGridWithFastScroller(
     apps: List<InstalledAppInfo>,
     columns: Int,
+    nowMillis: Long,
     state: LauncherUiState,
     loadIcon: suspend (String, String) -> ImageBitmap?,
     getCachedIcon: ((String, String) -> ImageBitmap?)?,
@@ -561,55 +706,113 @@ private fun VerticalAppGridWithFastScroller(
     val letters = remember(apps) {
         apps.mapNotNull { it.label.firstOrNull()?.uppercaseChar() }.distinct()
     }
+    var activeScrubLetter by remember { mutableStateOf<Char?>(null) }
 
-    Row(modifier = modifier.fillMaxSize()) {
-        LazyVerticalGrid(
-            state = gridState,
-            columns = GridCells.Fixed(columns.coerceIn(4, 5)),
-            modifier = Modifier.weight(1f),
-            contentPadding = PaddingValues(vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            items(apps, key = { it.componentKey }) { app ->
-                DrawerDraggableAppTile(
-                    app = app,
-                    iconSize = state.settings.iconSizeDp.dp,
-                    state = state,
-                    loadIcon = loadIcon,
-                    getCachedIcon = getCachedIcon,
-                    onLaunchApp = onLaunchApp,
-                    onLongPressApp = onLongPressApp,
-                    onStartDragFromDrawer = onStartDragFromDrawer,
-                    labelColor = MaterialTheme.colorScheme.onBackground,
-                )
+    Box(modifier = modifier.fillMaxSize()) {
+        Row(modifier = Modifier.fillMaxSize()) {
+            LazyVerticalGrid(
+                state = gridState,
+                columns = GridCells.Fixed(columns.coerceIn(4, 5)),
+                modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(vertical = 8.dp, horizontal = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                items(apps, key = { it.componentKey }) { app ->
+                    DrawerDraggableAppTile(
+                        app = app,
+                        iconSize = state.settings.iconSizeDp.dp,
+                        nowMillis = nowMillis,
+                        state = state,
+                        loadIcon = loadIcon,
+                        getCachedIcon = getCachedIcon,
+                        onLaunchApp = onLaunchApp,
+                        onLongPressApp = onLongPressApp,
+                        onStartDragFromDrawer = onStartDragFromDrawer,
+                        labelColor = MaterialTheme.colorScheme.onBackground,
+                    )
+                }
+            }
+
+            if (letters.size > 4) {
+                val shownLetters = remember(letters) { letters.take(18) }
+                Column(
+                    modifier = Modifier
+                        .padding(start = 6.dp, top = 8.dp, bottom = 8.dp)
+                        .widthIn(min = 32.dp)
+                        .liquidGlassSurface(
+                            shape = RoundedCornerShape(20.dp),
+                            variant = LiquidGlassVariant.CLEAR_GLASS,
+                            elevation = 6.dp,
+                        )
+                        .padding(vertical = 6.dp, horizontal = 2.dp)
+                        .pointerInput(shownLetters, apps) {
+                            detectVerticalDragGestures(
+                                onDragEnd = { activeScrubLetter = null },
+                                onDragCancel = { activeScrubLetter = null },
+                            ) { change, _ ->
+                                change.consume()
+                                val h = size.height.toFloat().coerceAtLeast(1f)
+                                val frac = (change.position.y / h).coerceIn(0f, 0.999f)
+                                val idx = (frac * shownLetters.size).toInt().coerceIn(0, shownLetters.lastIndex)
+                                val letter = shownLetters[idx]
+                                activeScrubLetter = letter
+                                val targetIdx = apps.indexOfFirst { it.label.startsWith(letter, ignoreCase = true) }
+                                if (targetIdx >= 0) {
+                                    scope.launch { gridState.scrollToItem(targetIdx) }
+                                }
+                            }
+                        },
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.SpaceEvenly,
+                ) {
+                    shownLetters.forEach { letter ->
+                        val isHighlighted = activeScrubLetter == letter
+                        Text(
+                            text = letter.toString(),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 10.sp,
+                            ),
+                            color = if (isHighlighted) MaterialTheme.colorScheme.onPrimary else tokens.accentPrimary,
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .then(
+                                    if (isHighlighted) Modifier.background(tokens.accentPrimary) else Modifier,
+                                )
+                                .clickable {
+                                    val targetIdx = apps.indexOfFirst {
+                                        it.label.startsWith(letter, ignoreCase = true)
+                                    }
+                                    if (targetIdx >= 0) {
+                                        scope.launch { gridState.animateScrollToItem(targetIdx) }
+                                    }
+                                }
+                                .padding(horizontal = 7.dp, vertical = 2.dp),
+                        )
+                    }
+                }
             }
         }
 
-        if (letters.size > 4) {
-            Column(
-                modifier = Modifier.padding(vertical = 8.dp, horizontal = 2.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.SpaceEvenly,
+        if (activeScrubLetter != null) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(end = 48.dp)
+                    .size(58.dp)
+                    .liquidGlassSurface(
+                        shape = RoundedCornerShape(20.dp),
+                        variant = LiquidGlassVariant.PRIMARY,
+                        elevation = 10.dp,
+                    ),
+                contentAlignment = Alignment.Center,
             ) {
-                letters.take(18).forEach { letter ->
-                    Text(
-                        text = letter.toString(),
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                        color = tokens.accentPrimary,
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .clickable {
-                                val targetIdx = apps.indexOfFirst {
-                                    it.label.startsWith(letter, ignoreCase = true)
-                                }
-                                if (targetIdx >= 0) {
-                                    scope.launch { gridState.animateScrollToItem(targetIdx) }
-                                }
-                            }
-                            .padding(horizontal = 6.dp, vertical = 2.dp),
-                    )
-                }
+                Text(
+                    text = activeScrubLetter.toString(),
+                    style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onPrimary,
+                )
             }
         }
     }
@@ -619,6 +822,7 @@ private fun VerticalAppGridWithFastScroller(
 private fun Paged3DAppDrawer(
     apps: List<InstalledAppInfo>,
     columns: Int,
+    nowMillis: Long,
     state: LauncherUiState,
     loadIcon: suspend (String, String) -> ImageBitmap?,
     getCachedIcon: ((String, String) -> ImageBitmap?)?,
@@ -644,13 +848,14 @@ private fun Paged3DAppDrawer(
                     .fillMaxSize()
                     .pagerTransitionEffect(pagerState, page, state.settings.drawerTransition),
                 contentPadding = PaddingValues(vertical = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 items(pageApps, key = { it.componentKey }) { app ->
                     DrawerDraggableAppTile(
                         app = app,
                         iconSize = state.settings.iconSizeDp.dp,
+                        nowMillis = nowMillis,
                         state = state,
                         loadIcon = loadIcon,
                         getCachedIcon = getCachedIcon,
@@ -665,14 +870,15 @@ private fun Paged3DAppDrawer(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(vertical = 8.dp),
+                .padding(vertical = 10.dp),
             horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             for (i in pages.indices) {
                 Box(
                     modifier = Modifier
                         .padding(horizontal = 4.dp)
-                        .size(if (i == pagerState.currentPage) 16.dp else 7.dp, 7.dp)
+                        .size(if (i == pagerState.currentPage) 18.dp else 7.dp, 7.dp)
                         .clip(CircleShape)
                         .background(
                             if (i == pagerState.currentPage) tokens.accentPrimary
@@ -689,6 +895,7 @@ private fun SmartFoldersDrawerContent(
     smartFolders: Map<SmartCategory, List<InstalledAppInfo>>,
     selectedCategory: SmartCategory?,
     onSelectCategory: (SmartCategory?) -> Unit,
+    nowMillis: Long,
     state: LauncherUiState,
     loadIcon: suspend (String, String) -> ImageBitmap?,
     getCachedIcon: ((String, String) -> ImageBitmap?)?,
@@ -704,28 +911,56 @@ private fun SmartFoldersDrawerContent(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 8.dp),
+                    .padding(vertical = 8.dp)
+                    .liquidGlassSurface(
+                        shape = RoundedCornerShape(20.dp),
+                        variant = LiquidGlassVariant.CLEAR_GLASS,
+                        elevation = 6.dp,
+                    )
+                    .padding(horizontal = 6.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconButton(onClick = { onSelectCategory(null) }) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back to folders")
-                }
+                LiquidGlassIconButton(
+                    onClick = { onSelectCategory(null) },
+                    contentDescription = "Back to folders",
+                    icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                    visualSize = 38.dp,
+                )
                 Icon(
                     selectedCategory.icon,
                     contentDescription = null,
                     tint = selectedCategory.badgeColor,
                 )
-                Spacer(modifier = Modifier.width(8.dp))
+                Spacer(modifier = Modifier.width(10.dp))
                 Text(
-                    text = "${selectedCategory.title} (${catApps.size})",
-                    style = MaterialTheme.typography.titleLarge,
+                    text = selectedCategory.title,
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
                 )
+                Box(
+                    modifier = Modifier
+                        .padding(end = 8.dp)
+                        .liquidGlassSurface(
+                            shape = RoundedCornerShape(50),
+                            variant = LiquidGlassVariant.ACCENT_TINT,
+                            tintOverride = selectedCategory.badgeColor,
+                            elevation = 2.dp,
+                        )
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                ) {
+                    Text(
+                        text = "${catApps.size}",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                        color = selectedCategory.badgeColor,
+                    )
+                }
             }
             VerticalAppGrid(
                 apps = catApps,
                 columns = state.settings.drawerColumns,
+                nowMillis = nowMillis,
                 state = state,
                 loadIcon = loadIcon,
                 getCachedIcon = getCachedIcon,
@@ -742,14 +977,13 @@ private fun SmartFoldersDrawerContent(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             items(smartFolders.entries.toList(), key = { it.key.name }) { (category, apps) ->
-                Column(
+                LiquidGlassCard(
+                    shape = RoundedCornerShape(24.dp),
+                    elevation = 6.dp,
+                    contentPadding = PaddingValues(16.dp),
+                    onClick = { onSelectCategory(category) },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(22.dp))
-                        .background(tokens.glassSurface)
-                        .border(1.dp, tokens.glassBorder, RoundedCornerShape(22.dp))
-                        .clickable { onSelectCategory(category) }
-                        .padding(16.dp)
                         .testTag("smart_folder_${category.name}"),
                 ) {
                     Row(
@@ -757,12 +991,19 @@ private fun SmartFoldersDrawerContent(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f),
+                        ) {
                             Box(
                                 modifier = Modifier
-                                    .size(36.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(category.badgeColor.copy(alpha = 0.2f)),
+                                    .size(42.dp)
+                                    .liquidGlassSurface(
+                                        shape = RoundedCornerShape(14.dp),
+                                        variant = LiquidGlassVariant.ACCENT_TINT,
+                                        tintOverride = category.badgeColor,
+                                        elevation = 3.dp,
+                                    ),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Icon(
@@ -773,11 +1014,13 @@ private fun SmartFoldersDrawerContent(
                                 )
                             }
                             Spacer(modifier = Modifier.width(12.dp))
-                            Column {
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = category.title,
-                                    style = MaterialTheme.typography.titleMedium,
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                                     color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
                                     text = "${apps.size} apps",
@@ -786,21 +1029,35 @@ private fun SmartFoldersDrawerContent(
                                 )
                             }
                         }
-                        Icon(
-                            imageVector = Icons.Rounded.FolderSpecial,
-                            contentDescription = "Open smart folder",
-                            tint = tokens.accentPrimary,
-                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .liquidGlassSurface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    variant = LiquidGlassVariant.ACCENT_TINT,
+                                    elevation = 2.dp,
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.FolderSpecial,
+                                contentDescription = "Open smart folder",
+                                tint = tokens.accentPrimary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
                     }
-                    Spacer(modifier = Modifier.height(12.dp))
+                    Spacer(modifier = Modifier.height(14.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         apps.take(4).forEach { app ->
                             DrawerDraggableAppTile(
                                 app = app,
                                 iconSize = 46.dp,
+                                nowMillis = nowMillis,
                                 state = state,
                                 loadIcon = loadIcon,
                                 getCachedIcon = getCachedIcon,
@@ -821,25 +1078,51 @@ private fun SmartFoldersDrawerContent(
     }
 }
 
-fun matchesFuzzyAppQuery(app: InstalledAppInfo, rawQuery: String): Boolean {
-    val q = rawQuery.trim().lowercase()
-    if (q.isEmpty()) return true
+private data class IndexedApp(
+    val app: InstalledAppInfo,
+    val lowerLabel: String,
+    val lowerPackage: String,
+    val wordInitials: String,
+    val camelInitials: String,
+)
+
+private fun buildIndexedApp(app: InstalledAppInfo): IndexedApp {
     val lowerLabel = app.label.lowercase()
-    if (lowerLabel.contains(q) || app.packageName.lowercase().contains(q)) return true
+    val wordInitials = buildString {
+        var atWordStart = true
+        for (ch in lowerLabel) {
+            if (ch == ' ' || ch == '-' || ch == '_') {
+                atWordStart = true
+            } else if (atWordStart) {
+                append(ch)
+                atWordStart = false
+            }
+        }
+    }
+    val camelInitials = buildString {
+        for (ch in app.label) {
+            if (ch.isUpperCase()) {
+                append(ch.lowercaseChar())
+            }
+        }
+    }
+    return IndexedApp(
+        app = app,
+        lowerLabel = lowerLabel,
+        lowerPackage = app.packageName.lowercase(),
+        wordInitials = wordInitials,
+        camelInitials = camelInitials,
+    )
+}
 
-    // Initials match (e.g. "ps" -> "Play Store", "yt" -> "YouTube")
-    val words = lowerLabel.split(' ', '-', '_').filter { it.isNotEmpty() }
-    val wordInitials = words.map { it.first() }.joinToString("")
-    if (wordInitials.startsWith(q)) return true
-
-    // CamelCase / uppercase initials (e.g. "wa" -> "WhatsApp")
-    val camelInitials = app.label.filter { it.isUpperCase() }.lowercase()
-    if (camelInitials.length >= 2 && camelInitials.startsWith(q)) return true
-
-    // In-order subsequence match for short queries (<= 4 chars)
+private fun matchesIndexedAppQuery(entry: IndexedApp, q: String): Boolean {
+    if (q.isEmpty()) return true
+    if (entry.lowerLabel.contains(q) || entry.lowerPackage.contains(q)) return true
+    if (entry.wordInitials.startsWith(q)) return true
+    if (entry.camelInitials.length >= 2 && entry.camelInitials.startsWith(q)) return true
     if (q.length in 2..4) {
         var qi = 0
-        for (ch in lowerLabel) {
+        for (ch in entry.lowerLabel) {
             if (ch == q[qi]) {
                 qi++
                 if (qi == q.length) return true
@@ -847,4 +1130,10 @@ fun matchesFuzzyAppQuery(app: InstalledAppInfo, rawQuery: String): Boolean {
         }
     }
     return false
+}
+
+fun matchesFuzzyAppQuery(app: InstalledAppInfo, rawQuery: String): Boolean {
+    val q = rawQuery.trim().lowercase()
+    if (q.isEmpty()) return true
+    return matchesIndexedAppQuery(buildIndexedApp(app), q)
 }

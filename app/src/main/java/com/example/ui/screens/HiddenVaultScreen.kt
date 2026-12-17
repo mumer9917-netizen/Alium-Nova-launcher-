@@ -39,17 +39,12 @@ import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -64,11 +59,22 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.model.InstalledAppInfo
 import com.example.model.VaultLockMode
 import com.example.ui.components.AppIconTile
+import com.example.ui.components.BiometricAvailability
+import com.example.ui.components.LiquidGlassCard
+import com.example.ui.components.LiquidGlassChip
+import com.example.ui.components.LiquidGlassIconButton
+import com.example.ui.components.LiquidGlassPillButton
+import com.example.ui.components.LiquidGlassVariant
 import com.example.ui.components.PatternLockPad
+import com.example.ui.components.checkBiometricAvailability
 import com.example.ui.components.launchBiometricUnlock
+import com.example.ui.components.liquidGlassSurface
 import com.example.ui.theme.LocalAliumTokens
 import com.example.viewmodel.LauncherUiState
 
@@ -91,11 +97,24 @@ fun HiddenVaultScreen(
     BackHandler(onBack = onBack)
 
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val tokens = LocalAliumTokens.current
     val settings = state.settings
     val hasSecret = when (settings.vaultLockMode) {
         VaultLockMode.PIN_4_DIGIT -> settings.vaultPinHash != null
         VaultLockMode.PATTERN_3X3 -> settings.vaultPatternHash != null
+    }
+    var biometricAvailable by remember(context) {
+        mutableStateOf(checkBiometricAvailability(context) == BiometricAvailability.AVAILABLE)
+    }
+    DisposableEffect(context, lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                biometricAvailable = checkBiometricAvailability(context) == BiometricAvailability.AVAILABLE
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
     var pinInput by remember { mutableStateOf("") }
     var authError by remember { mutableStateOf<String?>(null) }
@@ -131,9 +150,12 @@ fun HiddenVaultScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.weight(1f),
             ) {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
-                }
+                LiquidGlassIconButton(
+                    onClick = onBack,
+                    icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = "Back",
+                )
+                Spacer(modifier = Modifier.width(6.dp))
                 Text(
                     text = "Privacy Vault",
                     style = MaterialTheme.typography.titleLarge,
@@ -143,14 +165,12 @@ fun HiddenVaultScreen(
             }
             if (!hasSecret || state.vaultUnlocked) {
                 Spacer(modifier = Modifier.width(8.dp))
-                Button(
+                LiquidGlassPillButton(
+                    text = if (vaultTab == 0) "Hide Apps" else "Lock Apps",
+                    icon = Icons.Rounded.Add,
                     onClick = { showManageDialog = true },
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-                ) {
-                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(if (vaultTab == 0) "Hide Apps" else "Lock Apps", maxLines = 1)
-                }
+                    variant = LiquidGlassVariant.PRIMARY,
+                )
             }
         }
 
@@ -165,9 +185,12 @@ fun HiddenVaultScreen(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(64.dp)
-                        .clip(CircleShape)
-                        .background(tokens.accentPrimary.copy(alpha = 0.16f)),
+                        .size(68.dp)
+                        .liquidGlassSurface(
+                            shape = CircleShape,
+                            variant = LiquidGlassVariant.ACCENT_TINT,
+                            elevation = 8.dp,
+                        ),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(Icons.Rounded.Lock, contentDescription = null, tint = tokens.accentPrimary, modifier = Modifier.size(32.dp))
@@ -175,7 +198,11 @@ fun HiddenVaultScreen(
                 Spacer(modifier = Modifier.height(14.dp))
 
                 if (settings.vaultLockMode == VaultLockMode.PATTERN_3X3) {
-                    Text("Draw Pattern to Unlock Vault", style = MaterialTheme.typography.titleLarge)
+                    Text(
+                        "Draw Pattern to Unlock Vault",
+                        style = MaterialTheme.typography.titleLarge,
+                        textAlign = TextAlign.Center,
+                    )
                     Spacer(modifier = Modifier.height(12.dp))
                     PatternLockPad(
                         onPatternComplete = { digits ->
@@ -184,7 +211,11 @@ fun HiddenVaultScreen(
                         },
                     )
                 } else {
-                    Text("Enter 4-Digit Vault PIN", style = MaterialTheme.typography.titleLarge)
+                    Text(
+                        "Enter 4-Digit Vault PIN",
+                        style = MaterialTheme.typography.titleLarge,
+                        textAlign = TextAlign.Center,
+                    )
                     Spacer(modifier = Modifier.height(14.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                         for (i in 0 until 4) {
@@ -227,81 +258,111 @@ fun HiddenVaultScreen(
                     Text(authError!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
                 }
 
-                if (settings.biometricVaultEnabled) {
+                if (settings.biometricVaultEnabled && biometricAvailable) {
                     Spacer(modifier = Modifier.height(16.dp))
-                    OutlinedButton(onClick = {
-                        launchBiometricUnlock(
-                            context = context,
-                            title = "Unlock Alium Vault",
-                            subtitle = "Use your fingerprint or biometrics",
-                            onSuccess = onBiometricSuccess,
-                            onError = { msg -> authError = msg },
-                        )
-                    }) {
-                        Icon(Icons.Rounded.Fingerprint, contentDescription = null)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Unlock with Fingerprint")
-                    }
+                    LiquidGlassPillButton(
+                        text = "Unlock with Fingerprint",
+                        icon = Icons.Rounded.Fingerprint,
+                        variant = LiquidGlassVariant.CLEAR_GLASS,
+                        onClick = {
+                            launchBiometricUnlock(
+                                context = context,
+                                title = "Unlock Alium Vault",
+                                subtitle = "Use your fingerprint or biometrics",
+                                onSuccess = onBiometricSuccess,
+                                onError = { msg -> authError = msg },
+                            )
+                        },
+                    )
                 }
             }
         } else {
             // Security Setup Card
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(tokens.accentPrimary.copy(alpha = 0.14f))
-                    .border(1.dp, tokens.accentPrimary.copy(alpha = 0.38f), RoundedCornerShape(18.dp))
-                    .padding(14.dp),
+            LiquidGlassCard(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(22.dp),
+                variant = LiquidGlassVariant.ACCENT_TINT,
+                elevation = 8.dp,
+                contentPadding = PaddingValues(16.dp),
             ) {
                 Text("Vault & App Lock Security", style = MaterialTheme.typography.titleMedium)
-                Spacer(modifier = Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    LiquidGlassChip(
+                        label = "4-Digit PIN",
                         selected = settings.vaultLockMode == VaultLockMode.PIN_4_DIGIT,
+                        shape = RoundedCornerShape(50),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                         onClick = {
                             if (settings.vaultPinHash == null) showSetupPinDialog = true
                             else onSelectLockMode(VaultLockMode.PIN_4_DIGIT)
                         },
-                        label = { Text("4-Digit PIN") },
+                        modifier = Modifier.weight(1f),
                     )
-                    FilterChip(
+                    LiquidGlassChip(
+                        label = "3x3 Pattern",
                         selected = settings.vaultLockMode == VaultLockMode.PATTERN_3X3,
+                        shape = RoundedCornerShape(50),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                         onClick = {
                             if (settings.vaultPatternHash == null) showSetupPatternDialog = true
                             else onSelectLockMode(VaultLockMode.PATTERN_3X3)
                         },
-                        label = { Text("3x3 Pattern") },
+                        modifier = Modifier.weight(1f),
                     )
                 }
-                Spacer(modifier = Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedButton(
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    LiquidGlassPillButton(
+                        text = if (settings.vaultPinHash == null) "Set PIN" else "Change PIN",
                         onClick = { showSetupPinDialog = true },
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                    ) {
-                        Text(if (settings.vaultPinHash == null) "Set PIN" else "Change PIN", maxLines = 1)
-                    }
-                    OutlinedButton(
+                        variant = LiquidGlassVariant.CLEAR_GLASS,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                        modifier = Modifier.weight(1f),
+                    )
+                    LiquidGlassPillButton(
+                        text = if (settings.vaultPatternHash == null) "Set Pattern" else "Change Pattern",
                         onClick = { showSetupPatternDialog = true },
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                    ) {
-                        Text(if (settings.vaultPatternHash == null) "Set Pattern" else "Change Pattern", maxLines = 1)
-                    }
+                        variant = LiquidGlassVariant.CLEAR_GLASS,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                        modifier = Modifier.weight(1f),
+                    )
                 }
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
-            TabRow(selectedTabIndex = vaultTab) {
-                Tab(
+            Spacer(modifier = Modifier.height(12.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .liquidGlassSurface(
+                        shape = RoundedCornerShape(50),
+                        variant = LiquidGlassVariant.CLEAR_GLASS,
+                        elevation = 6.dp,
+                    )
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                LiquidGlassChip(
+                    label = "Hidden (${hiddenApps.size})",
                     selected = vaultTab == 0,
                     onClick = { vaultTab = 0 },
-                    text = { Text("Hidden (${hiddenApps.size})") },
+                    shape = RoundedCornerShape(50),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                    modifier = Modifier.weight(1f),
                 )
-                Tab(
+                LiquidGlassChip(
+                    label = "Locked (${lockedApps.size})",
                     selected = vaultTab == 1,
                     onClick = { vaultTab = 1 },
-                    text = { Text("Locked (${lockedApps.size})") },
+                    shape = RoundedCornerShape(50),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                    modifier = Modifier.weight(1f),
                 )
             }
             Spacer(modifier = Modifier.height(10.dp))
@@ -486,8 +547,11 @@ private fun PinKeypad(
                         "DEL" -> Box(
                             modifier = Modifier
                                 .size(64.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.surface)
+                                .liquidGlassSurface(
+                                    shape = CircleShape,
+                                    variant = LiquidGlassVariant.CLEAR_GLASS,
+                                    elevation = 6.dp,
+                                )
                                 .clickable(onClick = onBackspace),
                             contentAlignment = Alignment.Center,
                         ) {
@@ -496,8 +560,11 @@ private fun PinKeypad(
                         else -> Box(
                             modifier = Modifier
                                 .size(64.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.surface)
+                                .liquidGlassSurface(
+                                    shape = CircleShape,
+                                    variant = LiquidGlassVariant.CLEAR_GLASS,
+                                    elevation = 6.dp,
+                                )
                                 .clickable { onDigit(key) },
                             contentAlignment = Alignment.Center,
                         ) {

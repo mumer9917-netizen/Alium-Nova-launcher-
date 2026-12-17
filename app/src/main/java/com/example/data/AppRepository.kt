@@ -7,6 +7,7 @@ import android.app.role.RoleManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ApplicationInfo
 import android.content.pm.LauncherApps
 import android.content.pm.PackageManager
@@ -29,6 +30,7 @@ import android.os.PowerManager
 import android.os.Process
 import android.os.StatFs
 import android.provider.Settings
+import android.util.Log
 import android.util.LruCache
 import android.view.View
 import androidx.annotation.DrawableRes
@@ -43,19 +45,30 @@ import com.example.model.SmartCategory
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
-import org.xmlpull.v1.XmlPullParser
-import org.xmlpull.v1.XmlPullParserFactory
-import java.io.InputStreamReader
+import java.util.Calendar
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 class AppRepository(private val context: Context) {
 
+    private data class MaskingAssets(
+        val backs: List<Bitmap>,
+        val mask: Bitmap?,
+        val upon: Bitmap?,
+    )
+
     private val pm: PackageManager = context.packageManager
-    private val iconCache = LruCache<String, ImageBitmap>(500)
+    private val iconCache = LruCache<String, ImageBitmap>(600)
+    private val failedCustomIconUris = ConcurrentHashMap.newKeySet<String>()
+    private val iconLock = Any()
     @Volatile private var activeIconPackPackage: String? = null
-    @Volatile private var iconPackMap: Map<String, String> = emptyMap()
+    @Volatile private var parsedIconPack: ParsedIconPackData = ParsedIconPackData()
     @Volatile private var iconPackResources: Resources? = null
+    @Volatile private var maskingAssets: MaskingAssets? = null
     @Volatile private var perAppCustomIcons: Map<String, String> = emptyMap()
+    @Volatile var iconConfigVersion: Int = 0
+        private set
 
     suspend fun loadInstalledApps(): List<InstalledAppInfo> = withContext(Dispatchers.IO) {
         val intent = Intent(Intent.ACTION_MAIN, null).apply {
@@ -102,40 +115,79 @@ class AppRepository(private val context: Context) {
             .toList()
     }
 
-    suspend fun setIconConfig(iconPackPackage: String?, customIcons: Map<String, String>) {
-        if (activeIconPackPackage == iconPackPackage && perAppCustomIcons == customIcons) return
+    suspend fun setIconConfig(
+        iconPackPackage: String?,
+        customIcons: Map<String, String>,
+        forceReload: Boolean = false,
+    ) {
+        if (!forceReload && activeIconPackPackage == iconPackPackage && perAppCustomIcons == customIcons) return
         withContext(Dispatchers.IO) {
-            if (activeIconPackPackage == iconPackPackage && perAppCustomIcons == customIcons) return@withContext
-            val oldPack = activeIconPackPackage
-            val oldCustomIcons = perAppCustomIcons
-            val packChanged = oldPack != iconPackPackage
-            activeIconPackPackage = iconPackPackage
-            perAppCustomIcons = customIcons
-            if (packChanged) {
-                iconCache.evictAll()
-            } else {
-                val changedKeys = (oldCustomIcons.keys + customIcons.keys).filter { key ->
-                    oldCustomIcons[key] != customIcons[key]
+            synchronized(iconLock) {
+                if (!forceReload && activeIconPackPackage == iconPackPackage && perAppCustomIcons == customIcons) {
+                    return@withContext
                 }
-                val packPrefix = oldPack.orEmpty()
-                for (compKey in changedKeys) {
-                    iconCache.remove("$packPrefix:${oldCustomIcons[compKey].orEmpty()}:$compKey")
-                    iconCache.remove("$packPrefix:${customIcons[compKey].orEmpty()}:$compKey")
+                val oldPack = activeIconPackPackage
+                val oldCustomIcons = perAppCustomIcons
+                val packChanged = oldPack != iconPackPackage || forceReload
+                activeIconPackPackage = iconPackPackage
+                perAppCustomIcons = customIcons
+                if (packChanged) {
+                    iconCache.evictAll()
+                    failedCustomIconUris.clear()
+                    if (iconPackPackage.isNullOrBlank()) {
+                        parsedIconPack = ParsedIconPackData()
+                        iconPackResources = null
+                        maskingAssets = null
+                    } else {
+                        try {
+                            val res = pm.getResourcesForApplication(iconPackPackage)
+                            val parsed = IconPackEngine.loadParsedIconPack(res, iconPackPackage)
+                            iconPackResources = res
+                            parsedIconPack = parsed
+                            maskingAssets = if (parsed.hasMaskingAssets) {
+                                loadMaskingAssets(res, iconPackPackage, parsed)
+                            } else {
+                                null
+                            }
+                        } catch (e: Exception) {
+                            Log.w(TAG, "Failed to load icon pack $iconPackPackage", e)
+                            parsedIconPack = ParsedIconPackData()
+                            iconPackResources = null
+                            maskingAssets = null
+                        }
+                    }
+                } else {
+                    val changedKeys = (oldCustomIcons.keys + customIcons.keys).filter { key ->
+                        oldCustomIcons[key] != customIcons[key]
+                    }
+                    val packPrefix = oldPack.orEmpty()
+                    for (compKey in changedKeys) {
+                        oldCustomIcons[compKey]?.let { failedCustomIconUris.remove(it) }
+                        customIcons[compKey]?.let { failedCustomIconUris.remove(it) }
+                        iconCache.remove("$packPrefix:${oldCustomIcons[compKey].orEmpty()}:$compKey")
+                        iconCache.remove("$packPrefix:${customIcons[compKey].orEmpty()}:$compKey")
+                    }
                 }
+                iconConfigVersion += 1
             }
-            if (!packChanged) return@withContext
-            if (iconPackPackage.isNullOrBlank()) {
-                iconPackMap = emptyMap()
-                iconPackResources = null
-                return@withContext
-            }
-            try {
-                val res = pm.getResourcesForApplication(iconPackPackage)
-                iconPackResources = res
-                iconPackMap = parseIconPackAppFilter(res, iconPackPackage)
-            } catch (_: Exception) {
-                iconPackMap = emptyMap()
-                iconPackResources = null
+        }
+    }
+
+    suspend fun invalidatePackageIcons(changedPackage: String?) {
+        if (changedPackage.isNullOrBlank()) return
+        if (changedPackage == activeIconPackPackage) {
+            setIconConfig(activeIconPackPackage, perAppCustomIcons, forceReload = true)
+            return
+        }
+        withContext(Dispatchers.IO) {
+            synchronized(iconLock) {
+                val snapshot = iconCache.snapshot()
+                for (key in snapshot.keys) {
+                    if (key.contains(":$changedPackage/") || key.endsWith(":$changedPackage") || key.startsWith("mono:$changedPackage/")) {
+                        iconCache.remove(key)
+                    }
+                }
+                iconConfigVersion += 1
             }
         }
     }
@@ -171,20 +223,37 @@ class AppRepository(private val context: Context) {
         withContext(Dispatchers.IO) {
             val componentKey = "$packageName/$activityName"
             val customUri = perAppCustomIcons[componentKey]
-            val cacheKey = "${activeIconPackPackage.orEmpty()}:${customUri.orEmpty()}:$componentKey"
+            val packPkgSnapshot = activeIconPackPackage.orEmpty()
+            val cacheKey = "$packPkgSnapshot:${customUri.orEmpty()}:$componentKey"
             iconCache.get(cacheKey)?.let { return@withContext it }
 
             if (!customUri.isNullOrBlank()) {
-                val customBmp = decodeUriBitmap(customUri, 160)?.asImageBitmap()
-                if (customBmp != null) {
-                    iconCache.put(cacheKey, customBmp)
-                    return@withContext customBmp
+                val packPair = IconPackEngine.decodePackIconUri(customUri)
+                if (packPair != null) {
+                    val packIconBmp = loadIconPackDrawableBitmap(packPair.first, packPair.second)
+                    if (packIconBmp != null) {
+                        iconCache.put(cacheKey, packIconBmp)
+                        return@withContext packIconBmp
+                    }
+                } else if (customUri !in failedCustomIconUris) {
+                    val customBmp = decodeUriBitmap(customUri, 160)?.asImageBitmap()
+                    if (customBmp != null) {
+                        iconCache.put(cacheKey, customBmp)
+                        return@withContext customBmp
+                    }
+                    failedCustomIconUris.add(customUri)
                 }
             }
 
+            val packBitmap = loadFromIconPackBitmap(packageName, activityName)
+            if (packBitmap != null) {
+                val imgBmp = packBitmap.asImageBitmap()
+                iconCache.put(cacheKey, imgBmp)
+                return@withContext imgBmp
+            }
+
             val drawable: Drawable? = try {
-                loadFromIconPack(packageName, activityName)
-                    ?: pm.getActivityIcon(ComponentName(packageName, activityName))
+                pm.getActivityIcon(ComponentName(packageName, activityName))
             } catch (_: Exception) {
                 try {
                     pm.getApplicationIcon(packageName)
@@ -223,8 +292,11 @@ class AppRepository(private val context: Context) {
             context.contentResolver.openInputStream(uri)?.use {
                 BitmapFactory.decodeStream(it, null, boundsOpts)
             }
+            if (boundsOpts.outWidth <= 0 || boundsOpts.outHeight <= 0) {
+                return null
+            }
             var sampleSize = 1
-            while ((boundsOpts.outWidth / sampleSize) > targetSize * 2 &&
+            while ((boundsOpts.outWidth / sampleSize) > targetSize * 2 ||
                 (boundsOpts.outHeight / sampleSize) > targetSize * 2
             ) {
                 sampleSize *= 2
@@ -233,8 +305,16 @@ class AppRepository(private val context: Context) {
             val raw = context.contentResolver.openInputStream(uri)?.use {
                 BitmapFactory.decodeStream(it, null, decodeOpts)
             } ?: return null
-            Bitmap.createScaledBitmap(raw, targetSize, targetSize, true)
-        } catch (_: Exception) {
+            if (raw.width == targetSize && raw.height == targetSize) {
+                return raw
+            }
+            val scaled = Bitmap.createScaledBitmap(raw, targetSize, targetSize, true)
+            if (scaled !== raw) {
+                raw.recycle()
+            }
+            scaled
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to decode custom icon bitmap for $uriString", e)
             null
         }
     }
@@ -283,56 +363,101 @@ class AppRepository(private val context: Context) {
         }
     }
 
-    private fun loadFromIconPack(packageName: String, activityName: String): Drawable? {
-        val packPkg = activeIconPackPackage ?: return null
-        val packRes = iconPackResources ?: return null
-        val componentString = "ComponentInfo{$packageName/$activityName}"
-        val drawableName = iconPackMap[componentString] ?: iconPackMap[packageName] ?: return null
-        val resId = packRes.getIdentifier(drawableName, "drawable", packPkg)
+    private fun loadMaskingAssets(
+        res: Resources,
+        packPkg: String,
+        parsed: ParsedIconPackData,
+    ): MaskingAssets? {
+        val backs = parsed.iconBacks.mapNotNull { loadPackDrawableBitmapRaw(res, packPkg, it, 160) }
+        val mask = parsed.iconMasks.firstOrNull()?.let { loadPackDrawableBitmapRaw(res, packPkg, it, 160) }
+        val upon = parsed.iconUpons.firstOrNull()?.let { loadPackDrawableBitmapRaw(res, packPkg, it, 160) }
+        if (backs.isEmpty() && mask == null && upon == null) return null
+        return MaskingAssets(backs = backs, mask = mask, upon = upon)
+    }
+
+    private fun loadPackDrawableBitmapRaw(
+        res: Resources,
+        packPkg: String,
+        drawableName: String,
+        targetSize: Int,
+    ): Bitmap? {
+        val resId = resolvePackDrawableId(res, packPkg, drawableName)
         if (resId == 0) return null
         return try {
-            packRes.getDrawable(resId, null)
+            res.getDrawable(resId, null)?.let { drawableToBitmap(it, targetSize) }
         } catch (_: Exception) {
             null
         }
     }
 
-    private fun parseIconPackAppFilter(res: Resources, packageName: String): Map<String, String> {
-        val result = mutableMapOf<String, String>()
-        try {
-            val xmlId = res.getIdentifier("appfilter", "xml", packageName)
-            val parser: XmlPullParser = if (xmlId != 0) {
-                res.getXml(xmlId)
-            } else {
-                val assetStream = res.assets.open("appfilter.xml")
-                XmlPullParserFactory.newInstance().newPullParser().apply {
-                    setInput(InputStreamReader(assetStream))
-                }
-            }
-            var eventType = parser.eventType
-            while (eventType != XmlPullParser.END_DOCUMENT) {
-                if (eventType == XmlPullParser.START_TAG && parser.name == "item") {
-                    val component = parser.getAttributeValue(null, "component")
-                    val drawable = parser.getAttributeValue(null, "drawable")
-                    if (!component.isNullOrBlank() && !drawable.isNullOrBlank()) {
-                        result[component] = drawable
-                    }
-                }
-                eventType = parser.next()
-            }
-        } catch (_: Exception) {
+    private fun resolvePackDrawableId(res: Resources, packPkg: String, drawableName: String): Int {
+        val clean = drawableName.trim()
+        if (clean.isEmpty()) return 0
+        val exact = res.getIdentifier(clean, "drawable", packPkg)
+        if (exact != 0) return exact
+        val lower = clean.lowercase()
+        if (lower != clean) {
+            val lowerId = res.getIdentifier(lower, "drawable", packPkg)
+            if (lowerId != 0) return lowerId
         }
-        return result
+        return res.getIdentifier(clean, "mipmap", packPkg)
+    }
+
+    private fun loadFromIconPackBitmap(packageName: String, activityName: String): Bitmap? {
+        val packPkg = activeIconPackPackage ?: return null
+        val packRes = iconPackResources ?: return null
+        val parsed = parsedIconPack
+        val dayOfMonth = Calendar.getInstance().get(Calendar.DAY_OF_MONTH)
+        val drawableName = IconPackEngine.resolvePackDrawableName(
+            data = parsed,
+            packageName = packageName,
+            activityName = activityName,
+            dayOfMonth = dayOfMonth,
+        )
+        if (!drawableName.isNullOrBlank()) {
+            loadPackDrawableBitmapRaw(packRes, packPkg, drawableName, 160)?.let { return it }
+        }
+
+        val masking = maskingAssets ?: return null
+        val systemDrawable: Drawable = try {
+            pm.getActivityIcon(ComponentName(packageName, activityName))
+        } catch (_: Exception) {
+            try {
+                pm.getApplicationIcon(packageName)
+            } catch (_: Exception) {
+                return null
+            }
+        }
+        val appBitmap = drawableToBitmap(systemDrawable, 160)
+        val chosenBack = if (masking.backs.isNotEmpty()) {
+            masking.backs[abs(packageName.hashCode()) % masking.backs.size]
+        } else {
+            null
+        }
+        return IconPackEngine.renderMaskedIconBitmap(
+            appBitmap = appBitmap,
+            scaleFactor = parsed.scaleFactor,
+            iconBack = chosenBack,
+            iconMask = masking.mask,
+            iconUpon = masking.upon,
+            targetSize = 160,
+        )
     }
 
     suspend fun loadInstalledIconPacks(): List<IconPackInfo> = withContext(Dispatchers.IO) {
-        val actions = listOf(
-            "org.adw.launcher.THEMES",
-            "com.novalauncher.THEME",
-            "com.gau.go.launcherex.theme",
-        )
-        val packs = mutableMapOf<String, IconPackInfo>()
-        for (action in actions) {
+        val candidates = linkedMapOf<String, String>()
+        val selfPkg = context.packageName
+
+        fun addCandidate(pkg: String, label: String?) {
+            if (pkg == selfPkg) return
+            val cleanLabel = label?.trim().orEmpty().ifBlank { pkg }
+            if (!candidates.containsKey(pkg)) {
+                candidates[pkg] = cleanLabel
+            }
+        }
+
+        // 1. Standard action-based icon pack discovery (Alium, ADW, Nova, Apex, Lawnchair, etc.)
+        for (action in IconPackEngine.SUPPORTED_PACK_ACTIONS) {
             val intent = Intent(action)
             val infos = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 pm.queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(0))
@@ -342,14 +467,147 @@ class AppRepository(private val context: Context) {
             }
             for (info in infos) {
                 val pkg = info.activityInfo?.packageName ?: continue
-                if (pkg != context.packageName && !packs.containsKey(pkg)) {
-                    val label = info.loadLabel(pm)?.toString().orEmpty().ifBlank { pkg }
-                    packs[pkg] = IconPackInfo(pkg, label)
-                }
+                addCandidate(pkg, info.loadLabel(pm)?.toString())
             }
         }
-        packs.values.sortedBy { it.label.lowercase() }
+
+        // 2. Category-based icon pack discovery (MAIN + pack categories)
+        for (category in IconPackEngine.SUPPORTED_MAIN_CATEGORIES) {
+            val intent = Intent(Intent.ACTION_MAIN).addCategory(category)
+            val infos = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(0))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.queryIntentActivities(intent, 0)
+            }
+            for (info in infos) {
+                val pkg = info.activityInfo?.packageName ?: continue
+                addCandidate(pkg, info.loadLabel(pm)?.toString())
+            }
+        }
+
+        // 3. Fallback scan of non-system apps containing appfilter.xml (catches custom Alium Icons APKs even without standard launcher categories)
+        try {
+            val installed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getInstalledPackages(PackageManager.PackageInfoFlags.of(0))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getInstalledPackages(0)
+            }
+            for (pkgInfo in installed) {
+                val pkg = pkgInfo.packageName ?: continue
+                if (pkg == selfPkg || candidates.containsKey(pkg)) continue
+                val appInfo = pkgInfo.applicationInfo ?: continue
+                val isSystem = (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
+                val isUpdatedSystem = (appInfo.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0
+                if (isSystem && !isUpdatedSystem) continue
+                try {
+                    val res = pm.getResourcesForApplication(pkg)
+                    if (IconPackEngine.hasAppFilter(res, pkg)) {
+                        val label = appInfo.loadLabel(pm)?.toString()
+                        addCandidate(pkg, label)
+                    }
+                } catch (_: Exception) {
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Fallback icon pack scan skipped", e)
+        }
+
+        candidates.entries.map { (pkg, label) ->
+            val metadata = try {
+                val res = pm.getResourcesForApplication(pkg)
+                IconPackEngine.loadParsedIconPack(res, pkg)
+            } catch (_: Exception) {
+                ParsedIconPackData()
+            }
+            IconPackInfo(
+                packageName = pkg,
+                label = label,
+                themedCount = metadata.themedEntriesCount,
+                hasMasking = metadata.hasMaskingAssets,
+            )
+        }.sortedBy { it.label.lowercase() }
     }
+
+    suspend fun isValidInstalledIconPack(packageName: String): Boolean = withContext(Dispatchers.IO) {
+        if (packageName.isBlank() || packageName == context.packageName) return@withContext false
+        try {
+            val res = pm.getResourcesForApplication(packageName)
+            if (IconPackEngine.hasAppFilter(res, packageName)) return@withContext true
+            val packs = loadInstalledIconPacks()
+            packs.any { it.packageName == packageName }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    suspend fun loadPackOwnIcon(packPackage: String): ImageBitmap? = withContext(Dispatchers.IO) {
+        val cacheKey = "pack_own:$packPackage"
+        iconCache.get(cacheKey)?.let { return@withContext it }
+        try {
+            val d = pm.getApplicationIcon(packPackage)
+            val bmp = drawableToBitmap(d, 128).asImageBitmap()
+            iconCache.put(cacheKey, bmp)
+            bmp
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    suspend fun loadIconPackPreviews(packPackage: String, limit: Int = 5): List<ImageBitmap> =
+        withContext(Dispatchers.IO) {
+            try {
+                val res = pm.getResourcesForApplication(packPackage)
+                val parsed = IconPackEngine.loadParsedIconPack(res, packPackage)
+                val preferredKeywords = listOf(
+                    "whatsapp", "chrome", "camera", "instagram", "youtube",
+                    "spotify", "settings", "gallery", "messages", "phone", "dialer", "gmail",
+                )
+                val prioritized = buildList {
+                    for (kw in preferredKeywords) {
+                        val hit = parsed.allDrawableNames.firstOrNull { it.contains(kw, ignoreCase = true) }
+                        if (hit != null && hit !in this) add(hit)
+                        if (size >= limit) break
+                    }
+                    for (name in parsed.allDrawableNames) {
+                        if (size >= limit) break
+                        if (name !in this) add(name)
+                    }
+                }
+                prioritized.mapNotNull { name ->
+                    loadIconPackDrawableBitmap(packPackage, name)
+                }
+            } catch (_: Exception) {
+                emptyList()
+            }
+        }
+
+    suspend fun loadIconPackDrawableNames(packPackage: String): List<String> =
+        withContext(Dispatchers.IO) {
+            try {
+                val res = pm.getResourcesForApplication(packPackage)
+                IconPackEngine.loadParsedIconPack(res, packPackage).allDrawableNames
+            } catch (_: Exception) {
+                emptyList()
+            }
+        }
+
+    suspend fun loadIconPackDrawableBitmap(packPackage: String, drawableName: String): ImageBitmap? =
+        withContext(Dispatchers.IO) {
+            val cacheKey = "pack_entry:$packPackage/$drawableName"
+            iconCache.get(cacheKey)?.let { return@withContext it }
+            try {
+                val res = pm.getResourcesForApplication(packPackage)
+                val bmp = loadPackDrawableBitmapRaw(res, packPackage, drawableName, 144)?.asImageBitmap()
+                if (bmp != null) {
+                    iconCache.put(cacheKey, bmp)
+                }
+                bmp
+            } catch (_: Exception) {
+                null
+            }
+        }
 
     fun launchApp(
         packageName: String,
@@ -358,7 +616,7 @@ class AppRepository(private val context: Context) {
         sourceBounds: Rect? = null,
     ): Boolean {
         val launchCtx = hostView?.context ?: context
-        val optionsBundle: Bundle? = if (hostView != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+        val optionsBundle: Bundle? = if (hostView != null && hostView.isAttachedToWindow && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             try {
                 if (sourceBounds != null && sourceBounds != Rect.Zero && sourceBounds.width > 0f && sourceBounds.height > 0f) {
                     ActivityOptions.makeClipRevealAnimation(
@@ -384,7 +642,7 @@ class AppRepository(private val context: Context) {
             null
         }
 
-        return try {
+        val directStarted = try {
             val intent = Intent(Intent.ACTION_MAIN).apply {
                 addCategory(Intent.CATEGORY_LAUNCHER)
                 component = ComponentName(packageName, activityName)
@@ -396,20 +654,35 @@ class AppRepository(private val context: Context) {
                 launchCtx.startActivity(intent)
             }
             true
-        } catch (_: Exception) {
-            val fallback = pm.getLaunchIntentForPackage(packageName)?.apply {
+        } catch (e: Exception) {
+            Log.w(TAG, "Primary launch failed for $packageName/$activityName", e)
+            false
+        }
+        if (directStarted) return true
+
+        val fallback = try {
+            pm.getLaunchIntentForPackage(packageName)?.apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
             }
-            if (fallback != null) {
-                if (optionsBundle != null) {
-                    launchCtx.startActivity(fallback, optionsBundle)
-                } else {
-                    launchCtx.startActivity(fallback)
-                }
-                true
-            } else {
-                false
+        } catch (e: Exception) {
+            Log.w(TAG, "Fallback launch lookup failed for $packageName", e)
+            null
+        } ?: return false
+
+        if (optionsBundle != null) {
+            try {
+                launchCtx.startActivity(fallback, optionsBundle)
+                return true
+            } catch (e: Exception) {
+                Log.w(TAG, "Animated fallback launch failed for $packageName", e)
             }
+        }
+        return try {
+            launchCtx.startActivity(fallback)
+            true
+        } catch (e: Exception) {
+            Log.w(TAG, "Fallback launch failed for $packageName", e)
+            false
         }
     }
 
@@ -494,15 +767,20 @@ class AppRepository(private val context: Context) {
         return Intent(Settings.ACTION_HOME_SETTINGS)
     }
 
-    fun expandNotificationShade() {
-        try {
-            @Suppress("WrongConstant")
-            val service = context.getSystemService("statusbar")
+    fun expandNotificationShade(): Boolean {
+        if (com.example.service.AliumAccessibilityService.tryExpandNotifications()) {
+            return true
+        }
+        return try {
+            @Suppress("WrongConstant", "PrivateApi")
+            val service = context.getSystemService("statusbar") ?: return false
             val statusBarManager = Class.forName("android.app.StatusBarManager")
             val expand = statusBarManager.getMethod("expandNotificationsPanel")
             expand.invoke(service)
-        } catch (_: Exception) {
-            openSystemSettings(Settings.ACTION_NOTIFICATION_ASSISTANT_SETTINGS)
+            true
+        } catch (e: Exception) {
+            Log.w(TAG, "Unable to expand notification shade", e)
+            false
         }
     }
 
@@ -534,8 +812,27 @@ class AppRepository(private val context: Context) {
 
     fun readDeviceTelemetry(): DeviceTelemetry {
         val bm = context.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
-        val battery = bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)?.coerceIn(0, 100) ?: 85
-        val charging = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+        val batteryIntent = try {
+            context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        } catch (_: Exception) {
+            null
+        }
+        val rawCapacity = bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+        val batteryFromProp = rawCapacity?.takeIf { it in 0..100 }
+        val batteryFromIntent = if (batteryIntent != null) {
+            val level = batteryIntent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+            val scale = batteryIntent.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
+            if (level >= 0 && scale > 0) ((level * 100f) / scale).roundToInt().coerceIn(0, 100) else null
+        } else {
+            null
+        }
+        val battery: Int? = batteryFromProp ?: batteryFromIntent
+
+        val charging = if (batteryIntent != null) {
+            val status = batteryIntent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
+            status == BatteryManager.BATTERY_STATUS_CHARGING ||
+                status == BatteryManager.BATTERY_STATUS_FULL
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             bm?.isCharging ?: false
         } else {
             false
@@ -638,5 +935,9 @@ class AppRepository(private val context: Context) {
         } else {
             bitmap
         }
+    }
+
+    companion object {
+        private const val TAG = "AppRepository"
     }
 }

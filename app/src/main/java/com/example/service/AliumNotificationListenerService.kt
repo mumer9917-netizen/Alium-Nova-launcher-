@@ -8,6 +8,7 @@ import android.os.Build
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import android.util.Log
 import androidx.core.app.NotificationManagerCompat
 import com.example.model.NotificationDigestItem
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -31,17 +32,27 @@ class AliumNotificationListenerService : NotificationListenerService() {
 
     override fun onListenerConnected() {
         super.onListenerConnected()
+        _isConnected.value = true
         recomputeCounts()
     }
 
     override fun onListenerDisconnected() {
         super.onListenerDisconnected()
+        _isConnected.value = false
+        clearSnapshot()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             try {
                 requestRebind(ComponentName(this, AliumNotificationListenerService::class.java))
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to request notification listener rebind", e)
             }
         }
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        _isConnected.value = false
+        clearSnapshot()
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
@@ -55,10 +66,16 @@ class AliumNotificationListenerService : NotificationListenerService() {
     }
 
     private fun recomputeCounts() {
+        if (!_isConnected.value) {
+            clearSnapshot()
+            return
+        }
         val active = try {
             activeNotifications ?: emptyArray()
-        } catch (_: Exception) {
-            emptyArray()
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed reading active notifications", e)
+            clearSnapshot()
+            return
         }
 
         val entries = active.mapNotNull { sbn ->
@@ -98,11 +115,21 @@ class AliumNotificationListenerService : NotificationListenerService() {
     }
 
     companion object {
+        private const val TAG = "AliumNotifListener"
+
+        private val _isConnected = MutableStateFlow(false)
+        val isConnected: StateFlow<Boolean> = _isConnected.asStateFlow()
+
         private val _unreadCounts = MutableStateFlow<Map<String, Int>>(emptyMap())
         val unreadCounts: StateFlow<Map<String, Int>> = _unreadCounts.asStateFlow()
 
         private val _digestItems = MutableStateFlow<List<NotificationDigestItem>>(emptyList())
         val digestItems: StateFlow<List<NotificationDigestItem>> = _digestItems.asStateFlow()
+
+        fun clearSnapshot() {
+            _unreadCounts.value = emptyMap()
+            _digestItems.value = emptyList()
+        }
 
         /**
          * Aggregates unread notification counts accurately across Android notification groups.

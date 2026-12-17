@@ -1,40 +1,57 @@
 package com.example
 
 import com.example.data.ContactsAndStorageHelper
+import com.example.data.IconPackEngine
+import com.example.data.ParsedIconPackData
+import com.example.data.VaultCrypto
 import com.example.data.WeatherRepository
+import com.example.model.AppStorageInfo
 import com.example.model.BUILT_IN_WALLPAPERS
+import com.example.model.DeviceTelemetry
 import com.example.model.DiyThemeConfig
 import com.example.model.FolderStyle
 import com.example.model.GestureAction
+import com.example.model.IconShapeStyle
 import com.example.model.InstalledAppInfo
 import com.example.model.LabelColorMode
 import com.example.model.LauncherFontStyle
 import com.example.model.LauncherSettings
 import com.example.model.LauncherThemePreset
-import com.example.model.LiveWallpaperEffect
+import com.example.model.NEW_BADGE_WINDOW_MS
 import com.example.model.NotificationBadgeStyle
 import com.example.model.SmartCategory
+import com.example.model.StorageSortMode
 import com.example.model.TransitionEffect
 import com.example.model.VaultLockMode
-import com.example.service.AliumNotificationListenerService
-import com.example.service.NotificationSnapshotEntry
-import com.example.ui.screens.matchesFuzzyAppQuery
-import com.example.model.AppStorageInfo
-import com.example.model.StorageSortMode
+import com.example.model.WeatherInfo
 import com.example.model.computeStorageOverviewSummary
 import com.example.model.filterAndSortStorageApps
+import com.example.model.isNewInstallActive
+import com.example.model.mergeWeatherWithCache
+import com.example.model.nextNewBadgeExpiryMillis
+import com.example.service.AliumNotificationListenerService
+import com.example.service.NotificationSnapshotEntry
+import com.example.ui.components.findIntermediateDot
+import com.example.ui.screens.matchesFuzzyAppQuery
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.xmlpull.v1.XmlPullParser
+import java.io.InputStream
+import java.io.Reader
+import javax.xml.parsers.DocumentBuilderFactory
+import org.w3c.dom.Element
 
 class ExampleUnitTest {
 
     @Test
     fun allThemePresetsMapToValidWallpapers() {
         val wallpaperIds = BUILT_IN_WALLPAPERS.map { it.id }.toSet()
-        assertEquals(15, LauncherThemePreset.entries.size)
+        assertEquals(18, LauncherThemePreset.entries.size)
         LauncherThemePreset.entries.forEach { preset ->
             assertTrue("Missing wallpaper for ${preset.name}", preset.wallpaperId in wallpaperIds)
         }
@@ -49,7 +66,6 @@ class ExampleUnitTest {
         assertEquals(0, defaults.defaultHomePageIndex)
         assertEquals(TransitionEffect.CUBE_3D, defaults.desktopTransition)
         assertEquals(GestureAction.OPEN_DRAWER, defaults.swipeUpAction)
-        assertEquals(LiveWallpaperEffect.NONE, defaults.liveWallpaperEffect)
         assertEquals(LauncherFontStyle.OUTFIT_MODERN, defaults.fontStyle)
         assertEquals(LabelColorMode.PURE_WHITE, defaults.labelColorMode)
         assertEquals(FolderStyle.FROSTED_GLASS, defaults.folderStyle)
@@ -124,9 +140,8 @@ class ExampleUnitTest {
 
     @Test
     fun transitionEffectsAndBadgeStylesConfigured() {
-        assertEquals(8, TransitionEffect.entries.size)
+        assertEquals(7, TransitionEffect.entries.size)
         assertTrue(TransitionEffect.CARD_FLIP in TransitionEffect.entries)
-        assertTrue(TransitionEffect.PARALLAX_GLIDE in TransitionEffect.entries)
         assertEquals(3, NotificationBadgeStyle.entries.size)
     }
 
@@ -163,7 +178,6 @@ class ExampleUnitTest {
         assertTrue(shortcuts.size >= 10)
         assertTrue(shortcuts.any { it.title.contains("Wi-Fi", ignoreCase = true) })
         assertTrue(shortcuts.any { it.title.contains("Default Apps", ignoreCase = true) })
-        assertFalse(LiveWallpaperEffect.entries.isEmpty())
     }
 
     @Test
@@ -217,5 +231,278 @@ class ExampleUnitTest {
 
         val searched = filterAndSortStorageApps(apps, query = "chrome", sortMode = StorageSortMode.NAME_ASC, hideSystemApps = false)
         assertEquals(listOf("com.android.chrome"), searched.map { it.packageName })
+    }
+
+    @Test
+    fun vaultCryptoDerivesSaltedPbkdf2AndMigratesLegacySha256() {
+        val d1 = VaultCrypto.deriveSecret("1234", iterations = 1_000)
+        val d2 = VaultCrypto.deriveSecret("1234", iterations = 1_000)
+        assertNotEquals(d1.salt, d2.salt)
+        assertNotEquals(d1.hash, d2.hash)
+        assertTrue(d1.hash.startsWith("pbkdf2_sha256:1000:"))
+
+        val okResult = VaultCrypto.verifySecret("1234", d1.hash, d1.salt)
+        assertTrue(okResult.verified)
+        assertFalse(okResult.needsMigration)
+
+        val badResult = VaultCrypto.verifySecret("9999", d1.hash, d1.salt)
+        assertFalse(badResult.verified)
+        assertFalse(badResult.needsMigration)
+
+        val legacyHash = VaultCrypto.legacySha256Hex("0123")
+        val legacyOk = VaultCrypto.verifySecret("0123", legacyHash, null)
+        assertTrue(legacyOk.verified)
+        assertTrue(legacyOk.needsMigration)
+
+        val legacyBad = VaultCrypto.verifySecret("4567", legacyHash, null)
+        assertFalse(legacyBad.verified)
+        assertFalse(legacyBad.needsMigration)
+    }
+
+    @Test
+    fun patternLockIntermediateDotDetectionFollowsAndroid3x3Rules() {
+        assertEquals(1, findIntermediateDot(0, 2))
+        assertEquals(3, findIntermediateDot(0, 6))
+        assertEquals(4, findIntermediateDot(0, 8))
+        assertEquals(4, findIntermediateDot(2, 6))
+        assertEquals(4, findIntermediateDot(1, 7))
+        assertEquals(4, findIntermediateDot(3, 5))
+        assertEquals(7, findIntermediateDot(6, 8))
+        assertEquals(5, findIntermediateDot(8, 2))
+
+        // Knight-style or adjacent moves have no collinear midpoint
+        assertNull(findIntermediateDot(0, 1))
+        assertNull(findIntermediateDot(0, 5))
+        assertNull(findIntermediateDot(0, 7))
+        assertNull(findIntermediateDot(1, 6))
+        assertNull(findIntermediateDot(4, 4))
+    }
+
+    @Test
+    fun weatherAndTelemetryDefaultsRepresentUnavailableStateTruthfully() {
+        val telemetry = DeviceTelemetry()
+        assertNull(telemetry.batteryPercent)
+        assertEquals(0f, telemetry.totalStorageGb, 0.001f)
+        assertEquals(0f, telemetry.totalRamGb, 0.001f)
+
+        val weather = WeatherInfo(city = "Lahore", conditionLabel = "Unavailable")
+        assertNull(weather.tempCelsius)
+        assertFalse(weather.isLive)
+        assertEquals(-1, weather.weatherCode)
+
+        val cachedWeather = WeatherInfo(
+            city = "Lahore",
+            tempCelsius = 31,
+            conditionLabel = "Clear",
+            weatherCode = 0,
+            isLive = true,
+            timestampMillis = 123456L,
+        )
+        val offlineFailedFetch = WeatherInfo(
+            city = "Lahore",
+            tempCelsius = null,
+            conditionLabel = "Offline / No response",
+            weatherCode = -1,
+            isLive = false,
+        )
+        val preserved = mergeWeatherWithCache(offlineFailedFetch, cachedWeather, "Lahore")
+        assertEquals("Lahore", preserved.city)
+        assertEquals(31, preserved.tempCelsius)
+        assertEquals("Clear (Offline)", preserved.conditionLabel)
+        assertEquals(0, preserved.weatherCode)
+        assertFalse(preserved.isLive)
+
+        val liveFetch = WeatherInfo(
+            city = "Karachi",
+            tempCelsius = 29,
+            conditionLabel = "Partly Cloudy",
+            weatherCode = 2,
+            isLive = true,
+            timestampMillis = 200000L,
+        )
+        val fresh = mergeWeatherWithCache(liveFetch, cachedWeather, "Karachi")
+        assertEquals("Karachi", fresh.city)
+        assertEquals(29, fresh.tempCelsius)
+        assertTrue(fresh.isLive)
+
+        val noCacheFallback = mergeWeatherWithCache(
+            offlineFailedFetch.copy(city = "Islamabad"),
+            null,
+            "Islamabad",
+        )
+        assertEquals("Islamabad", noCacheFallback.city)
+        assertNull(noCacheFallback.tempCelsius)
+        assertFalse(noCacheFallback.isLive)
+    }
+
+    @Test
+    fun newInstallBadgeExpiresAt48HoursAndTracksNearestExpiry() {
+        val installTime = 1_000_000L
+        assertTrue(isNewInstallActive("com.example.fresh", emptySet(), installTime, installTime + 1_000L))
+        assertFalse(isNewInstallActive("com.example.fresh", emptySet(), installTime, installTime + NEW_BADGE_WINDOW_MS))
+        assertFalse(isNewInstallActive("com.example.fresh", setOf("com.example.fresh"), installTime, installTime + 1_000L))
+        assertFalse(isNewInstallActive("com.example.fresh", emptySet(), 0L, installTime + 1_000L))
+
+        val apps = listOf(
+            InstalledAppInfo("com.seen", "Main", "Seen", SmartCategory.TOOLS, firstInstallTime = installTime + 500L),
+            InstalledAppInfo("com.later", "Main", "Later", SmartCategory.TOOLS, firstInstallTime = installTime + 5_000L),
+            InstalledAppInfo("com.sooner", "Main", "Sooner", SmartCategory.TOOLS, firstInstallTime = installTime + 1_000L),
+        )
+        assertEquals(
+            installTime + 1_000L + NEW_BADGE_WINDOW_MS,
+            nextNewBadgeExpiryMillis(apps, setOf("com.seen"), installTime + 10_000L),
+        )
+        assertNull(
+            nextNewBadgeExpiryMillis(apps, setOf("com.seen"), installTime + 6_000L + NEW_BADGE_WINDOW_MS),
+        )
+    }
+
+    @Test
+    fun iconPackUriEncodingAndComponentNormalizationWorkCorrectly() {
+        val uri = IconPackEngine.encodePackIconUri("com.alium.icons", "ic_whatsapp")
+        assertEquals("pack://com.alium.icons/ic_whatsapp", uri)
+        assertEquals("com.alium.icons" to "ic_whatsapp", IconPackEngine.decodePackIconUri(uri))
+        assertNull(IconPackEngine.decodePackIconUri("content://media/external/images/1"))
+        assertNull(IconPackEngine.decodePackIconUri("pack://broken"))
+
+        val variantsShort = IconPackEngine.normalizeComponentVariants("ComponentInfo{com.example/.MainActivity}")
+        assertTrue("ComponentInfo{com.example/.MainActivity}" in variantsShort)
+        assertTrue("ComponentInfo{com.example/com.example.MainActivity}" in variantsShort)
+
+        val variantsFull = IconPackEngine.normalizeComponentVariants("ComponentInfo{com.example/com.example.HomeActivity}")
+        assertTrue("ComponentInfo{com.example/com.example.HomeActivity}" in variantsFull)
+        assertTrue("ComponentInfo{com.example/.HomeActivity}" in variantsFull)
+
+        assertEquals(
+            "com.example",
+            IconPackEngine.extractPackageFromComponent("ComponentInfo{com.example/com.example.MainActivity}"),
+        )
+        assertEquals(IconShapeStyle.NATIVE, IconShapeStyle.entries.first())
+    }
+
+    @Test
+    fun iconPackEngineParsesAppFilterDrawableAndResolvesFallbacks() {
+        val appFilterXml = """
+            <resources>
+                <iconback img1="iconback_one" img2="iconback_two" />
+                <iconmask img1="iconmask_squircle" />
+                <iconupon img1="iconupon_gloss" />
+                <scale factor="0.82" />
+                <item component="ComponentInfo{com.whatsapp/.Main}" drawable="whatsapp" />
+                <item component="ComponentInfo{com.spotify.music/com.spotify.music.MainActivity}" drawable="spotify" />
+                <calendar component="ComponentInfo{com.google.android.calendar/com.android.calendar.AllInOneActivity}" prefix="calendar_" />
+            </resources>
+        """.trimIndent()
+        val drawableXml = """
+            <resources>
+                <item drawable="whatsapp" />
+                <item drawable="alium_camera" />
+                <item drawable="alium_dialer" />
+            </resources>
+        """.trimIndent()
+
+        val parsed = IconPackEngine.parseAppFilterXml(domBackedPullParser(appFilterXml))
+        assertEquals(listOf("iconback_one", "iconback_two"), parsed.iconBacks)
+        assertEquals(listOf("iconmask_squircle"), parsed.iconMasks)
+        assertEquals(listOf("iconupon_gloss"), parsed.iconUpons)
+        assertEquals(0.82f, parsed.scaleFactor, 0.001f)
+        assertTrue(parsed.hasMaskingAssets)
+
+        // Exact & shorthand normalized match
+        assertEquals(
+            "whatsapp",
+            IconPackEngine.resolvePackDrawableName(parsed, "com.whatsapp", "com.whatsapp.Main", dayOfMonth = 15),
+        )
+        // Case-insensitive match
+        assertEquals(
+            "spotify",
+            IconPackEngine.resolvePackDrawableName(parsed, "com.spotify.music", ".mainactivity", dayOfMonth = 15),
+        )
+        // Package-level fallback when activity name differs
+        assertEquals(
+            "whatsapp",
+            IconPackEngine.resolvePackDrawableName(parsed, "com.whatsapp", "com.whatsapp.HomeLauncher", dayOfMonth = 15),
+        )
+        // Dynamic calendar resolution with day-of-month suffix
+        assertEquals(
+            "calendar_27",
+            IconPackEngine.resolvePackDrawableName(
+                parsed,
+                "com.google.android.calendar",
+                "com.android.calendar.AllInOneActivity",
+                dayOfMonth = 27,
+            ),
+        )
+
+        val drawables = IconPackEngine.parseDrawableXml(domBackedPullParser(drawableXml))
+        assertEquals(listOf("whatsapp", "alium_camera", "alium_dialer"), drawables)
+    }
+
+    private fun domBackedPullParser(xml: String): XmlPullParser {
+        val doc = DocumentBuilderFactory.newInstance().newDocumentBuilder()
+            .parse(xml.byteInputStream())
+        val events = mutableListOf<Pair<Int, Element?>>()
+        fun walk(el: Element) {
+            events += XmlPullParser.START_TAG to el
+            val children = el.childNodes
+            for (i in 0 until children.length) {
+                val node = children.item(i)
+                if (node is Element) walk(node)
+            }
+            events += XmlPullParser.END_TAG to el
+        }
+        walk(doc.documentElement)
+        events += XmlPullParser.END_DOCUMENT to null
+
+        return object : XmlPullParser {
+            var index = -1
+            private fun currentEl(): Element? = events.getOrNull(index)?.second
+
+            override fun getEventType(): Int =
+                if (index < 0) XmlPullParser.START_DOCUMENT else events[index].first
+
+            override fun next(): Int {
+                if (index < events.lastIndex) index++
+                return getEventType()
+            }
+
+            override fun getName(): String? = currentEl()?.tagName
+            override fun getAttributeCount(): Int = currentEl()?.attributes?.length ?: 0
+            override fun getAttributeValue(i: Int): String? = currentEl()?.attributes?.item(i)?.nodeValue
+            override fun getAttributeValue(ns: String?, name: String): String? =
+                currentEl()?.getAttribute(name)?.takeIf { it.isNotEmpty() || currentEl()?.hasAttribute(name) == true }
+
+            override fun setFeature(name: String?, state: Boolean) {}
+            override fun getFeature(name: String?): Boolean = false
+            override fun setProperty(name: String?, value: Any?) {}
+            override fun getProperty(name: String?): Any? = null
+            override fun setInput(reader: Reader?) {}
+            override fun setInput(inputStream: InputStream?, inputEncoding: String?) {}
+            override fun getInputEncoding(): String? = null
+            override fun defineEntityReplacementText(entityName: String?, replacementText: String?) {}
+            override fun getNamespaceCount(depth: Int): Int = 0
+            override fun getNamespacePrefix(pos: Int): String? = null
+            override fun getNamespaceUri(pos: Int): String? = null
+            override fun getNamespace(prefix: String?): String? = null
+            override fun getDepth(): Int = 0
+            override fun getPositionDescription(): String = ""
+            override fun getLineNumber(): Int = 0
+            override fun getColumnNumber(): Int = 0
+            override fun isWhitespace(): Boolean = false
+            override fun getText(): String? = null
+            override fun getTextCharacters(holderForStartAndLength: IntArray?): CharArray? = null
+            override fun getNamespace(): String? = null
+            override fun getPrefix(): String? = null
+            override fun isEmptyElementTag(): Boolean = false
+            override fun getAttributeNamespace(index: Int): String = ""
+            override fun getAttributeName(index: Int): String? = currentEl()?.attributes?.item(index)?.nodeName
+            override fun getAttributePrefix(index: Int): String? = null
+            override fun getAttributeType(index: Int): String = "CDATA"
+            override fun isAttributeDefault(index: Int): Boolean = false
+            override fun nextToken(): Int = next()
+            override fun require(type: Int, namespace: String?, name: String?) {}
+            override fun nextText(): String = ""
+            override fun nextTag(): Int = next()
+        }
     }
 }

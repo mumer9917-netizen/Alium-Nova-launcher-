@@ -220,6 +220,42 @@ enum class LauncherThemePreset(
         previewSecondary = Color(0xFFEA580C),
         previewBackground = Color(0xFF1A100B),
     ),
+    NOIR_SILK(
+        title = "Noir Silk",
+        subtitle = "Charcoal Waves & Mint",
+        wallpaperId = "wall_noir_silk",
+        defaultIconShape = IconShapeStyle.SQUIRCLE,
+        defaultIconFrame = IconFrameStyle.DARK_BADGE,
+        defaultClockStyle = ClockStyle.MINIMAL_STACK,
+        defaultDockStyle = DockStyle.GLASS_PILL,
+        previewPrimary = Color(0xFFF4F6F8),
+        previewSecondary = Color(0xFF22C55E),
+        previewBackground = Color(0xFF0D0E12),
+    ),
+    SMOKED_GLASS(
+        title = "Smoked Glass",
+        subtitle = "Frosted Slate & Warm Sun",
+        wallpaperId = "wall_smoked_glass",
+        defaultIconShape = IconShapeStyle.SQUIRCLE,
+        defaultIconFrame = IconFrameStyle.GLASS_FRAME,
+        defaultClockStyle = ClockStyle.NOVA_DIGITAL,
+        defaultDockStyle = DockStyle.FULL_FROSTED,
+        previewPrimary = Color(0xFFE7E5E4),
+        previewSecondary = Color(0xFFF59E0B),
+        previewBackground = Color(0xFF191A1D),
+    ),
+    GRAPHITE_NOIR(
+        title = "Graphite Noir",
+        subtitle = "Carbon Silk & Ruby",
+        wallpaperId = "wall_graphite_noir",
+        defaultIconShape = IconShapeStyle.SQUIRCLE,
+        defaultIconFrame = IconFrameStyle.DARK_BADGE,
+        defaultClockStyle = ClockStyle.COMPACT_PILL,
+        defaultDockStyle = DockStyle.GLASS_PILL,
+        previewPrimary = Color(0xFFE4E4E7),
+        previewSecondary = Color(0xFFDC2626),
+        previewBackground = Color(0xFF0B0C0E),
+    ),
     DIY_CUSTOM(
         title = "My DIY Theme",
         subtitle = "Custom colors & gradient studio",
@@ -242,14 +278,6 @@ data class DiyThemeConfig(
     val useCustomGradientWallpaper: Boolean = false,
     val gradientStyleIndex: Int = 0,
 )
-
-enum class LiveWallpaperEffect(val title: String, val subtitle: String) {
-    NONE("Static Wallpaper", "Use HD or gallery photo"),
-    STARFIELD_PARALLAX("Cosmic Starfield", "Interactive stars & tilt parallax"),
-    NEON_PARTICLES("Neon Constellation", "Floating linked nodes & touch ripples"),
-    AURORA_WAVES("Aurora Silk", "Flowing luminous gradient waves"),
-    CYBER_GRID("Cyber Horizon", "3D scrolling neon perspective grid"),
-}
 
 enum class LauncherFontStyle(val title: String) {
     OUTFIT_MODERN("Outfit Modern"),
@@ -344,9 +372,28 @@ val BUILT_IN_WALLPAPERS = listOf(
         R.drawable.img_wall_prism_gold_1797277774358,
         gradientColors = listOf(Color(0xFF1A100B), Color(0xFF5C2811), Color(0xFFB45309), Color(0xFF1A100B)),
     ),
+    BuiltInWallpaper(
+        "wall_noir_silk",
+        "Noir Silk",
+        R.drawable.img_wall_nova_nebula_1797277777607,
+        gradientColors = listOf(Color(0xFF0A0B0E), Color(0xFF1E2128), Color(0xFF2E323A), Color(0xFF0A0B0E)),
+    ),
+    BuiltInWallpaper(
+        "wall_smoked_glass",
+        "Smoked Glass",
+        R.drawable.img_wall_nova_nebula_1797277777607,
+        gradientColors = listOf(Color(0xFF161719), Color(0xFF33353B), Color(0xFF494B52), Color(0xFF17181B)),
+    ),
+    BuiltInWallpaper(
+        "wall_graphite_noir",
+        "Graphite Noir",
+        R.drawable.img_wall_nova_nebula_1797277777607,
+        gradientColors = listOf(Color(0xFF07080A), Color(0xFF202329), Color(0xFF363A43), Color(0xFF090A0D)),
+    ),
 )
 
 enum class IconShapeStyle(val title: String) {
+    NATIVE("Native"),
     SQUIRCLE("Squircle"),
     CIRCLE("Circle"),
     ROUNDED_SQUARE("Rounded"),
@@ -370,7 +417,6 @@ enum class TransitionEffect(val title: String, val subtitle: String) {
     ZOOM_FADE("Zoom & Fade", "Dynamic scale crossfade"),
     ACCORDION("Accordion", "Hinged fold transition"),
     CARD_FLIP("Card Flip", "Silky 3D card turn"),
-    PARALLAX_GLIDE("Parallax Glide", "Depth-layered drift"),
 }
 
 enum class ClockStyle(val title: String) {
@@ -455,7 +501,6 @@ data class LauncherSettings(
     val diyTheme: DiyThemeConfig = DiyThemeConfig(),
     val wallpaperId: String = "wall_nebula",
     val customWallpaperUri: String? = null,
-    val liveWallpaperEffect: LiveWallpaperEffect = LiveWallpaperEffect.NONE,
     val wallpaperDim: Float = 0.18f,
     val desktopColumns: Int = 4,
     val iconSizeDp: Int = 56,
@@ -498,7 +543,9 @@ data class LauncherSettings(
     val lockedPackages: Set<String> = emptySet(),
     val vaultLockMode: VaultLockMode = VaultLockMode.PIN_4_DIGIT,
     val vaultPinHash: String? = null,
+    val vaultPinSalt: String? = null,
     val vaultPatternHash: String? = null,
+    val vaultPatternSalt: String? = null,
     val biometricVaultEnabled: Boolean = true,
     val desktopPageCount: Int = 2,
     val infiniteDesktopLoop: Boolean = false,
@@ -511,25 +558,46 @@ data class LauncherSettings(
 data class IconPackInfo(
     val packageName: String,
     val label: String,
+    val themedCount: Int = 0,
+    val hasMasking: Boolean = false,
 )
 
 data class WeatherInfo(
     val city: String,
-    val tempCelsius: Int,
-    val highCelsius: Int,
-    val lowCelsius: Int,
+    val tempCelsius: Int? = null,
+    val highCelsius: Int? = null,
+    val lowCelsius: Int? = null,
     val conditionLabel: String,
-    val weatherCode: Int,
-    val isLive: Boolean,
+    val weatherCode: Int = -1,
+    val isLive: Boolean = false,
+    val timestampMillis: Long = 0L,
 )
 
+fun mergeWeatherWithCache(
+    fetched: WeatherInfo,
+    cached: WeatherInfo?,
+    @Suppress("UNUSED_PARAMETER") requestedCity: String,
+): WeatherInfo {
+    if (fetched.isLive && fetched.tempCelsius != null) {
+        return fetched
+    }
+    if (cached != null && cached.tempCelsius != null) {
+        val baseCondition = cached.conditionLabel.removeSuffix(" (Offline)").ifBlank { "Saved" }
+        return cached.copy(
+            isLive = false,
+            conditionLabel = "$baseCondition (Offline)",
+        )
+    }
+    return fetched
+}
+
 data class DeviceTelemetry(
-    val batteryPercent: Int = 85,
+    val batteryPercent: Int? = null,
     val isCharging: Boolean = false,
-    val usedStorageGb: Float = 42.0f,
-    val totalStorageGb: Float = 128.0f,
-    val usedRamGb: Float = 3.2f,
-    val totalRamGb: Float = 8.0f,
+    val usedStorageGb: Float = 0f,
+    val totalStorageGb: Float = 0f,
+    val usedRamGb: Float = 0f,
+    val totalRamGb: Float = 0f,
 )
 
 data class ContactEntry(
@@ -635,3 +703,32 @@ data class AppQuickShortcutInfo(
     val packageName: String,
     val shortLabel: String,
 )
+
+const val NEW_BADGE_WINDOW_MS: Long = 48L * 3600L * 1000L
+
+fun isNewInstallActive(
+    packageName: String,
+    seenPackages: Set<String>,
+    firstInstallTime: Long,
+    nowMillis: Long,
+): Boolean {
+    if (packageName in seenPackages || firstInstallTime <= 0L) return false
+    val ageMs = nowMillis - firstInstallTime
+    return ageMs in 0L until NEW_BADGE_WINDOW_MS
+}
+
+fun nextNewBadgeExpiryMillis(
+    apps: List<InstalledAppInfo>,
+    seenPackages: Set<String>,
+    nowMillis: Long,
+): Long? {
+    var nearestExpiry: Long? = null
+    for (app in apps) {
+        if (app.packageName in seenPackages || app.firstInstallTime <= 0L) continue
+        val expiry = app.firstInstallTime + NEW_BADGE_WINDOW_MS
+        if (expiry > nowMillis && (nearestExpiry == null || expiry < nearestExpiry)) {
+            nearestExpiry = expiry
+        }
+    }
+    return nearestExpiry
+}

@@ -4,6 +4,8 @@ import android.content.Context
 import android.hardware.biometrics.BiometricPrompt
 import android.os.Build
 import android.os.CancellationSignal
+import android.util.Log
+import androidx.biometric.BiometricManager
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.size
@@ -54,6 +56,13 @@ fun PatternLockPad(
                         currentFingerPos = pos
                         hitTestDot(pos, size.width.toFloat(), size.height.toFloat())?.let { idx ->
                             if (idx !in selectedIndices) {
+                                val prev = selectedIndices.lastOrNull()
+                                if (prev != null) {
+                                    val mid = findIntermediateDot(prev, idx)
+                                    if (mid != null && mid !in selectedIndices) {
+                                        selectedIndices.add(mid)
+                                    }
+                                }
                                 selectedIndices.add(idx)
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             }
@@ -138,6 +147,40 @@ private fun hitTestDot(pos: Offset, width: Float, height: Float): Int? {
     return null
 }
 
+internal fun findIntermediateDot(fromIdx: Int, toIdx: Int): Int? {
+    if (fromIdx !in 0..8 || toIdx !in 0..8 || fromIdx == toIdx) return null
+    val r1 = fromIdx / 3
+    val c1 = fromIdx % 3
+    val r2 = toIdx / 3
+    val c2 = toIdx % 3
+    if ((r2 - r1) % 2 == 0 && (c2 - c1) % 2 == 0) {
+        return ((r1 + r2) / 2) * 3 + ((c1 + c2) / 2)
+    }
+    return null
+}
+
+enum class BiometricAvailability {
+    AVAILABLE,
+    NONE_ENROLLED,
+    HARDWARE_UNAVAILABLE,
+    UNSUPPORTED,
+}
+
+fun checkBiometricAvailability(context: Context): BiometricAvailability {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+        return BiometricAvailability.UNSUPPORTED
+    }
+    val authenticators = BiometricManager.Authenticators.BIOMETRIC_STRONG or
+        BiometricManager.Authenticators.BIOMETRIC_WEAK
+    return when (BiometricManager.from(context).canAuthenticate(authenticators)) {
+        BiometricManager.BIOMETRIC_SUCCESS -> BiometricAvailability.AVAILABLE
+        BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED -> BiometricAvailability.NONE_ENROLLED
+        BiometricManager.BIOMETRIC_ERROR_HW_UNAVAILABLE,
+        BiometricManager.BIOMETRIC_ERROR_SECURITY_UPDATE_REQUIRED -> BiometricAvailability.HARDWARE_UNAVAILABLE
+        else -> BiometricAvailability.UNSUPPORTED
+    }
+}
+
 fun launchBiometricUnlock(
     context: Context,
     title: String,
@@ -145,6 +188,21 @@ fun launchBiometricUnlock(
     onSuccess: () -> Unit,
     onError: (String) -> Unit,
 ) {
+    when (checkBiometricAvailability(context)) {
+        BiometricAvailability.AVAILABLE -> Unit
+        BiometricAvailability.NONE_ENROLLED -> {
+            onError("No fingerprint or biometric enrolled on this device")
+            return
+        }
+        BiometricAvailability.HARDWARE_UNAVAILABLE -> {
+            onError("Biometric sensor is currently unavailable")
+            return
+        }
+        BiometricAvailability.UNSUPPORTED -> {
+            onError("Biometric unlock is not supported on this device")
+            return
+        }
+    }
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
         onError("Fingerprint prompt requires Android 9+")
         return
@@ -176,6 +234,7 @@ fun launchBiometricUnlock(
             },
         )
     } catch (e: Exception) {
+        Log.w("PatternLockPad", "Biometric prompt failed", e)
         onError(e.message ?: "Biometric prompt unavailable")
     }
 }

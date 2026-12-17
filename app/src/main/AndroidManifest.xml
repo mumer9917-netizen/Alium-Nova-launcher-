@@ -4,6 +4,10 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission
+        android:name="android.permission.BLUETOOTH"
+        android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.EXPAND_STATUS_BAR" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.SET_WALLPAPER" />
@@ -23,13 +27,37 @@
             <category android:name="android.intent.category.LAUNCHER" />
         </intent>
         <intent>
+            <action android:name="com.alium.launcher.THEME" />
+        </intent>
+        <intent>
+            <action android:name="com.alium.icons.THEME" />
+        </intent>
+        <intent>
             <action android:name="org.adw.launcher.THEMES" />
+        </intent>
+        <intent>
+            <action android:name="org.adw.launcher.icons.ACTION_PICK_ICON" />
         </intent>
         <intent>
             <action android:name="com.novalauncher.THEME" />
         </intent>
         <intent>
+            <action android:name="com.teslacoilsw.launcher.THEME" />
+        </intent>
+        <intent>
+            <action android:name="com.anddoes.launcher.THEME" />
+        </intent>
+        <intent>
             <action android:name="com.gau.go.launcherex.theme" />
+        </intent>
+        <intent>
+            <action android:name="com.dlto.atom.launcher.THEME" />
+        </intent>
+        <intent>
+            <action android:name="app.lawnchair.ICONPACK" />
+        </intent>
+        <intent>
+            <action android:name="ch.deletescape.lawnchair.ICONPACK" />
         </intent>
         <intent>
             <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
@@ -61,6 +89,13 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.HOME" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="com.alium.launcher.APPLY_ICON_PACK" />
+                <action android:name="com.novalauncher.APPLY_ICON_THEME" />
+                <action android:name="org.adw.launcher.SET_THEME" />
+                <action android:name="com.anddoes.launcher.SET_THEME" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>

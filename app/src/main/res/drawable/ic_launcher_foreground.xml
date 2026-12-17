@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/img_alium_icon_src_1797277775209"
+        android:drawable="@drawable/alium_minimal_logo_1797411313404"
         android:gravity="center" />
 </layer-list>
