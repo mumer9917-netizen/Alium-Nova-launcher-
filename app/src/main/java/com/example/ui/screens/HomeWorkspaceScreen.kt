@@ -118,6 +118,7 @@ import coil.compose.AsyncImage
 import com.example.model.BUILT_IN_WALLPAPERS
 import com.example.model.BuiltInWidgetType
 import com.example.model.DesktopItem
+import com.example.model.DeviceTelemetry
 import com.example.model.DiyThemeConfig
 import com.example.model.DockStyle
 import com.example.model.FolderStyle
@@ -125,7 +126,9 @@ import com.example.model.GestureAction
 import com.example.model.IconFrameStyle
 import com.example.model.IconShapeStyle
 import com.example.model.InstalledAppInfo
+import com.example.model.LauncherSettings
 import com.example.model.NotificationBadgeStyle
+import com.example.model.WeatherInfo
 import com.example.model.isNewInstallActive
 import com.example.model.nextNewBadgeExpiryMillis
 import com.example.service.AliumNotificationListenerService
@@ -630,7 +633,16 @@ fun HomeWorkspaceScreen(
                         items = pageItems,
                         appMap = appMap,
                         nowMillis = nowMillis,
-                        state = state,
+                        settings = settings,
+                        isEditMode = state.isEditMode,
+                        isDragging = state.dragState != null,
+                        draggedDesktopItemId = state.dragState?.desktopItemId,
+                        unreadBadgeCounts = state.unreadBadgeCounts,
+                        weather = state.weather,
+                        telemetry = state.telemetry,
+                        flashlightOn = state.flashlightOn,
+                        isDefaultLauncher = state.isDefaultLauncher,
+                        notificationAccessGranted = state.notificationAccessGranted,
                         dragPointerFlow = dragPointerFlow,
                         widgetHost = widgetHost,
                         dropTargets = dropTargets,
@@ -864,7 +876,16 @@ private fun DesktopPageContent(
     items: List<DesktopItem>,
     appMap: Map<String, InstalledAppInfo>,
     nowMillis: Long,
-    state: LauncherUiState,
+    settings: LauncherSettings,
+    isEditMode: Boolean,
+    isDragging: Boolean,
+    draggedDesktopItemId: String?,
+    unreadBadgeCounts: Map<String, Int>,
+    weather: WeatherInfo,
+    telemetry: DeviceTelemetry,
+    flashlightOn: Boolean,
+    isDefaultLauncher: Boolean,
+    notificationAccessGranted: Boolean,
     dragPointerFlow: StateFlow<Offset>,
     widgetHost: LauncherWidgetHost,
     dropTargets: LauncherDropTargets,
@@ -885,7 +906,6 @@ private fun DesktopPageContent(
     onStartDragDesktopItem: (DesktopItem, InstalledAppInfo?, Offset) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val settings = state.settings
     val tokens = LocalAliumTokens.current
     val haptic = LocalHapticFeedback.current
     val viewConfig = LocalViewConfiguration.current
@@ -913,7 +933,7 @@ private fun DesktopPageContent(
         }
         map.toMap()
     }
-    val minSlots = if (state.isEditMode || state.dragState != null) cols * 4 else cols * 3
+    val minSlots = if (isEditMode || isDragging) cols * 4 else cols * 3
     val highestSlot = maxOf(minSlots - 1, slottedMap.keys.maxOrNull() ?: 0)
     val rowCount = (highestSlot / cols) + 1
 
@@ -924,11 +944,11 @@ private fun DesktopPageContent(
         contentPadding = PaddingValues(top = 10.dp, bottom = 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        if (pageIndex == 0 && !settings.onboardingCompleted && !state.isEditMode && state.dragState == null) {
+        if (pageIndex == 0 && !settings.onboardingCompleted && !isEditMode && !isDragging) {
             item(key = "onboarding_card") {
                 FirstRunSetupCard(
-                    isDefaultLauncher = state.isDefaultLauncher,
-                    notificationsGranted = state.notificationAccessGranted,
+                    isDefaultLauncher = isDefaultLauncher,
+                    notificationsGranted = notificationAccessGranted,
                     onSetDefault = onRequestSetDefaultLauncher,
                     onEnableNotifications = { onNavigate(LauncherDestination.SETTINGS) },
                     onOpenThemes = { onNavigate(LauncherDestination.THEMES_AND_ICONS) },
@@ -941,7 +961,7 @@ private fun DesktopPageContent(
             item(key = "header_clock_widget") {
                 ClockWeatherWidget(
                     clockStyle = settings.clockStyle,
-                    weather = state.weather,
+                    weather = weather,
                     useFahrenheit = settings.useFahrenheit,
                     onClockClick = onOpenClock,
                     onRefreshWeather = onRefreshWeather,
@@ -981,7 +1001,7 @@ private fun DesktopPageContent(
                     },
                     modifier = Modifier.fillMaxSize(),
                 )
-                if (state.isEditMode) {
+                if (isEditMode) {
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
@@ -1014,7 +1034,7 @@ private fun DesktopPageContent(
                 when (widget.widgetType) {
                     BuiltInWidgetType.CLOCK_WEATHER -> ClockWeatherWidget(
                         clockStyle = settings.clockStyle,
-                        weather = state.weather,
+                        weather = weather,
                         useFahrenheit = settings.useFahrenheit,
                         onClockClick = onOpenClock,
                         onRefreshWeather = onRefreshWeather,
@@ -1024,16 +1044,16 @@ private fun DesktopPageContent(
                         onThemesClick = { onNavigate(LauncherDestination.THEMES_AND_ICONS) },
                     )
                     BuiltInWidgetType.DEVICE_STATS -> DeviceStatsWidget(
-                        telemetry = state.telemetry,
+                        telemetry = telemetry,
                         onRefresh = onRefreshTelemetry,
                     )
                     BuiltInWidgetType.QUICK_TOGGLES -> QuickTogglesWidget(
-                        flashlightOn = state.flashlightOn,
+                        flashlightOn = flashlightOn,
                         onToggleFlashlight = onToggleFlashlight,
                         onOpenSettingsAction = onOpenSystemSettings,
                     )
                 }
-                if (state.isEditMode) {
+                if (isEditMode) {
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
@@ -1085,8 +1105,7 @@ private fun DesktopPageContent(
                             dropTargets.slotBounds.remove(pageIndex to slotIdx)
                         }
                     }
-                    val isDragging = state.dragState != null
-                    val isBeingDragged = hasRenderableEntry && entry != null && state.dragState?.desktopItemId == entry.id
+                    val isBeingDragged = hasRenderableEntry && entry != null && draggedDesktopItemId == entry.id
 
                     Box(
                         modifier = Modifier
@@ -1095,12 +1114,14 @@ private fun DesktopPageContent(
                             .zIndex(if (isBeingDragged) 2f else 0f)
                             .onGloballyPositioned { coords ->
                                 val rect = coords.boundsInRoot()
-                                cellBounds = rect
-                                dropTargets.slotBounds[pageIndex to slotIdx] = rect
+                                if (cellBounds != rect) cellBounds = rect
+                                if (dropTargets.slotBounds[pageIndex to slotIdx] != rect) {
+                                    dropTargets.slotBounds[pageIndex to slotIdx] = rect
+                                }
                             }
                             .then(
                                 if (entry != null && hasRenderableEntry) {
-                                    val currentEditMode by rememberUpdatedState(state.isEditMode)
+                                    val currentEditMode by rememberUpdatedState(isEditMode)
                                     val currentEntry by rememberUpdatedState(entry)
                                     val currentShortcutApp by rememberUpdatedState(shortcutApp)
                                     // Do NOT include state.isEditMode in pointerInput keys so toggling edit mode on drag start never cancels the gesture!
@@ -1217,6 +1238,7 @@ private fun DesktopPageContent(
                                         firstInstallTime = app.firstInstallTime,
                                         nowMillis = nowMillis,
                                     )
+                                    val removeShortcut = remember(entry.id, onRemoveItem) { { onRemoveItem(entry.id) } }
                                     Box(
                                         modifier = Modifier.fillMaxWidth(),
                                         contentAlignment = Alignment.TopCenter,
@@ -1229,7 +1251,7 @@ private fun DesktopPageContent(
                                             showLabel = settings.showDesktopLabels,
                                             showNotificationDot = settings.showNotificationDots,
                                             badgeStyle = settings.notificationBadgeStyle,
-                                            unreadCount = state.unreadBadgeCounts[app.packageName] ?: 0,
+                                            unreadCount = unreadBadgeCounts[app.packageName] ?: 0,
                                             isNewInstall = isNew,
                                             isLocked = app.packageName in settings.lockedPackages,
                                             labelSizeSp = settings.labelSizeSp,
@@ -1237,17 +1259,15 @@ private fun DesktopPageContent(
                                             loadIcon = loadIcon,
                                             getCachedIcon = getCachedIcon,
                                             customLabel = entry.customLabel,
-                                            onClick = { onLaunchApp(app, cellBounds) },
-                                            onLongClick = { onLongPressApp(app, entry.id) },
                                             clickableEnabled = false,
                                             modifier = Modifier.fillMaxWidth(),
                                         )
-                                        if (state.isEditMode) {
+                                        if (isEditMode) {
                                             Box(
                                                 modifier = Modifier
                                                     .align(Alignment.TopEnd)
                                                     .minimumInteractiveComponentSize()
-                                                    .clickable { onRemoveItem(entry.id) },
+                                                    .clickable(onClick = removeShortcut),
                                                 contentAlignment = Alignment.TopEnd,
                                             ) {
                                                 Box(
@@ -1272,7 +1292,10 @@ private fun DesktopPageContent(
 
                             is DesktopItem.AppFolder -> {
                                 if (!isBeingDragged) {
-                                    val folderApps = entry.appComponentKeys.mapNotNull { appMap[it] }
+                                    val folderApps = remember(entry.appComponentKeys, appMap) {
+                                        entry.appComponentKeys.mapNotNull { appMap[it] }
+                                    }
+                                    val removeFolder = remember(entry.id, onRemoveItem) { { onRemoveItem(entry.id) } }
                                     DesktopFolderTile(
                                         folder = entry,
                                         folderApps = folderApps,
@@ -1281,11 +1304,10 @@ private fun DesktopPageContent(
                                         showLabel = settings.showDesktopLabels,
                                         labelSizeSp = settings.labelSizeSp,
                                         labelColor = resolvedLabelColor,
-                                        isEditMode = state.isEditMode,
+                                        isEditMode = isEditMode,
                                         loadIcon = loadIcon,
                                         getCachedIcon = getCachedIcon,
-                                        onClick = { onOpenFolder(entry.id) },
-                                        onRemove = { onRemoveItem(entry.id) },
+                                        onRemove = removeFolder,
                                         clickableEnabled = false,
                                         modifier = Modifier.fillMaxWidth(),
                                     )
@@ -1396,25 +1418,31 @@ fun DesktopFolderTile(
     isEditMode: Boolean,
     loadIcon: suspend (String, String) -> ImageBitmap?,
     getCachedIcon: ((String, String) -> ImageBitmap?)? = null,
-    onClick: () -> Unit,
-    onRemove: () -> Unit,
+    onClick: () -> Unit = {},
+    onRemove: () -> Unit = {},
     clickableEnabled: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     val tokens = LocalAliumTokens.current
-    val folderBg = when (folderStyle) {
-        FolderStyle.FROSTED_GLASS -> tokens.glassSurface
-        FolderStyle.ACCENT_TINT -> tokens.accentPrimary.copy(alpha = 0.22f)
-        FolderStyle.DARK_MATTE -> Color(0xFF0E131D).copy(alpha = 0.85f)
-        FolderStyle.MINIMAL_OUTLINE -> Color.Black.copy(alpha = 0.32f)
+    val folderBg = remember(folderStyle, tokens.glassSurface, tokens.accentPrimary) {
+        when (folderStyle) {
+            FolderStyle.FROSTED_GLASS -> tokens.glassSurface
+            FolderStyle.ACCENT_TINT -> tokens.accentPrimary.copy(alpha = 0.22f)
+            FolderStyle.DARK_MATTE -> Color(0xFF0E131D).copy(alpha = 0.85f)
+            FolderStyle.MINIMAL_OUTLINE -> Color.Black.copy(alpha = 0.32f)
+        }
     }
+    val folderShape = remember { RoundedCornerShape(18.dp) }
+    val miniIconShape = remember { RoundedCornerShape(6.dp) }
+    val tileShape = remember { RoundedCornerShape(16.dp) }
+    val previewApps = remember(folderApps) { folderApps.take(4) }
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Top,
         modifier = modifier
             .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-            .clip(RoundedCornerShape(16.dp))
+            .clip(tileShape)
             .then(if (clickableEnabled) Modifier.clickable(onClick = onClick) else Modifier)
             .padding(horizontal = 2.dp, vertical = 4.dp),
     ) {
@@ -1423,27 +1451,26 @@ fun DesktopFolderTile(
                 FolderStyle.FROSTED_GLASS -> Modifier
                     .size(iconSize)
                     .liquidGlassSurface(
-                        shape = RoundedCornerShape(18.dp),
+                        shape = folderShape,
                         variant = LiquidGlassVariant.CLEAR_GLASS,
                         elevation = 6.dp,
                     )
                 FolderStyle.ACCENT_TINT -> Modifier
                     .size(iconSize)
                     .liquidGlassSurface(
-                        shape = RoundedCornerShape(18.dp),
+                        shape = folderShape,
                         variant = LiquidGlassVariant.ACCENT_TINT,
                         elevation = 6.dp,
                     )
                 FolderStyle.DARK_MATTE, FolderStyle.MINIMAL_OUTLINE -> Modifier
                     .size(iconSize)
-                    .clip(RoundedCornerShape(18.dp))
+                    .clip(folderShape)
                     .background(folderBg)
-                    .border(1.dp, tokens.glassBorder, RoundedCornerShape(18.dp))
+                    .border(1.dp, tokens.glassBorder, folderShape)
             }
             Box(
                 modifier = folderModifier.padding(6.dp),
             ) {
-                val previewApps = folderApps.take(4)
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     for (r in 0 until 2) {
                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -1471,7 +1498,7 @@ fun DesktopFolderTile(
                                             bitmap = bmp,
                                             contentDescription = miniApp.label,
                                             iconSize = (iconSize - 18.dp) / 2,
-                                            shape = RoundedCornerShape(6.dp),
+                                            shape = miniIconShape,
                                             frameStyle = IconFrameStyle.ORIGINAL,
                                             accentPrimary = tokens.accentPrimary,
                                             accentSecondary = tokens.accentSecondary,
@@ -1658,8 +1685,10 @@ private fun LauncherDockBar(
                             .heightIn(min = 56.dp)
                             .onGloballyPositioned { coords ->
                                 val rect = coords.boundsInRoot()
-                                dockCellBounds = rect
-                                dropTargets.dockSlotBounds[globalSlotIdx] = rect
+                                if (dockCellBounds != rect) dockCellBounds = rect
+                                if (dropTargets.dockSlotBounds[globalSlotIdx] != rect) {
+                                    dropTargets.dockSlotBounds[globalSlotIdx] = rect
+                                }
                             }
                             .then(
                                 if (app != null) {
@@ -1784,8 +1813,6 @@ private fun LauncherDockBar(
                                 labelColor = labelColor,
                                 loadIcon = loadIcon,
                                 getCachedIcon = getCachedIcon,
-                                onClick = { onLaunchApp(app, dockCellBounds) },
-                                onLongClick = { onLongPressApp(app) },
                                 clickableEnabled = false,
                                 modifier = Modifier.fillMaxWidth(),
                             )

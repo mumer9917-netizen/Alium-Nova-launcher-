@@ -49,6 +49,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -77,6 +78,7 @@ import com.example.ui.components.launchBiometricUnlock
 import com.example.ui.components.liquidGlassSurface
 import com.example.ui.theme.LocalAliumTokens
 import com.example.viewmodel.LauncherUiState
+import kotlinx.coroutines.launch
 
 @Composable
 fun HiddenVaultScreen(
@@ -86,8 +88,8 @@ fun HiddenVaultScreen(
     onBack: () -> Unit,
     onSetPin: (String) -> Unit,
     onSetPattern: (String) -> Unit,
-    onVerifyPin: (String) -> Boolean,
-    onVerifyPattern: (String) -> Boolean,
+    onVerifyPin: suspend (String) -> Boolean,
+    onVerifyPattern: suspend (String) -> Boolean,
     onBiometricSuccess: () -> Unit,
     onSelectLockMode: (VaultLockMode) -> Unit,
     onLaunchApp: (InstalledAppInfo) -> Unit,
@@ -99,10 +101,14 @@ fun HiddenVaultScreen(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val tokens = LocalAliumTokens.current
+    val coroutineScope = rememberCoroutineScope()
     val settings = state.settings
-    val hasSecret = when (settings.vaultLockMode) {
-        VaultLockMode.PIN_4_DIGIT -> settings.vaultPinHash != null
-        VaultLockMode.PATTERN_3X3 -> settings.vaultPatternHash != null
+    val hasSecret = settings.vaultPinHash != null || settings.vaultPatternHash != null
+    val effectiveLockMode = when {
+        settings.vaultLockMode == VaultLockMode.PIN_4_DIGIT && settings.vaultPinHash != null -> VaultLockMode.PIN_4_DIGIT
+        settings.vaultLockMode == VaultLockMode.PATTERN_3X3 && settings.vaultPatternHash != null -> VaultLockMode.PATTERN_3X3
+        settings.vaultPinHash != null -> VaultLockMode.PIN_4_DIGIT
+        else -> VaultLockMode.PATTERN_3X3
     }
     var biometricAvailable by remember(context) {
         mutableStateOf(checkBiometricAvailability(context) == BiometricAvailability.AVAILABLE)
@@ -117,6 +123,7 @@ fun HiddenVaultScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
     var pinInput by remember { mutableStateOf("") }
+    var isVerifying by remember { mutableStateOf(false) }
     var authError by remember { mutableStateOf<String?>(null) }
     var showManageDialog by remember { mutableStateOf(false) }
     var showSetupPinDialog by remember { mutableStateOf(false) }
@@ -197,7 +204,8 @@ fun HiddenVaultScreen(
                 }
                 Spacer(modifier = Modifier.height(14.dp))
 
-                if (settings.vaultLockMode == VaultLockMode.PATTERN_3X3) {
+                val lockoutSeconds = state.vaultLockoutRemainingSeconds
+                if (effectiveLockMode == VaultLockMode.PATTERN_3X3) {
                     Text(
                         "Draw Pattern to Unlock Vault",
                         style = MaterialTheme.typography.titleLarge,
@@ -206,8 +214,23 @@ fun HiddenVaultScreen(
                     Spacer(modifier = Modifier.height(12.dp))
                     PatternLockPad(
                         onPatternComplete = { digits ->
-                            val ok = onVerifyPattern(digits)
-                            if (!ok) authError = "Incorrect pattern. Try again."
+                            if (isVerifying || lockoutSeconds > 0) return@PatternLockPad
+                            isVerifying = true
+                            authError = null
+                            coroutineScope.launch {
+                                try {
+                                    val ok = onVerifyPattern(digits)
+                                    if (!ok) {
+                                        authError = if (state.vaultLockoutRemainingSeconds > 0) {
+                                            "Too many attempts. Try again in ${state.vaultLockoutRemainingSeconds}s."
+                                        } else {
+                                            "Incorrect pattern. Try again."
+                                        }
+                                    }
+                                } finally {
+                                    isVerifying = false
+                                }
+                            }
                         },
                     )
                 } else {
@@ -234,28 +257,44 @@ fun HiddenVaultScreen(
                     Spacer(modifier = Modifier.height(20.dp))
                     PinKeypad(
                         onDigit = { digit ->
-                            if (pinInput.length < 4) {
+                            if (!isVerifying && lockoutSeconds <= 0 && pinInput.length < 4) {
                                 authError = null
                                 val next = pinInput + digit
                                 pinInput = next
                                 if (next.length == 4) {
-                                    val ok = onVerifyPin(next)
-                                    if (!ok) {
-                                        authError = "Incorrect PIN. Try again."
-                                        pinInput = ""
+                                    isVerifying = true
+                                    coroutineScope.launch {
+                                        try {
+                                            val ok = onVerifyPin(next)
+                                            if (!ok) {
+                                                authError = if (state.vaultLockoutRemainingSeconds > 0) {
+                                                    "Too many attempts. Try again in ${state.vaultLockoutRemainingSeconds}s."
+                                                } else {
+                                                    "Incorrect PIN. Try again."
+                                                }
+                                                pinInput = ""
+                                            }
+                                        } finally {
+                                            isVerifying = false
+                                        }
                                     }
                                 }
                             }
                         },
                         onBackspace = {
-                            if (pinInput.isNotEmpty()) pinInput = pinInput.dropLast(1)
+                            if (!isVerifying && lockoutSeconds <= 0 && pinInput.isNotEmpty()) pinInput = pinInput.dropLast(1)
                         },
                     )
                 }
 
-                if (authError != null) {
+                val displayedError = if (lockoutSeconds > 0) {
+                    "Too many attempts. Wait ${lockoutSeconds}s."
+                } else {
+                    authError
+                }
+                if (displayedError != null) {
                     Spacer(modifier = Modifier.height(10.dp))
-                    Text(authError!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+                    Text(displayedError, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
                 }
 
                 if (settings.biometricVaultEnabled && biometricAvailable) {

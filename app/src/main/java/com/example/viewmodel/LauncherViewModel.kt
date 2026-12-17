@@ -2,9 +2,11 @@ package com.example.viewmodel
 
 import android.app.Application
 import android.content.BroadcastReceiver
+import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
@@ -20,6 +22,7 @@ import com.example.data.AppRepository
 import com.example.data.ContactsAndStorageHelper
 import com.example.data.IconPackEngine
 import com.example.data.LauncherPreferencesRepository
+import com.example.data.VaultAttemptLimiter
 import com.example.data.VaultCrypto
 import com.example.data.WeatherRepository
 import com.example.model.AppQuickShortcutInfo
@@ -43,6 +46,7 @@ import com.example.model.WeatherInfo
 import com.example.model.mergeWeatherWithCache
 import com.example.service.AliumAccessibilityService
 import com.example.service.AliumNotificationListenerService
+import com.example.service.AppLockGuard
 import com.example.widget.LauncherWidgetHost
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -132,6 +136,7 @@ data class LauncherUiState(
     val pendingConfigureWidgetPageIndex: Int? = null,
     val iconConfigVersion: Int = 0,
     val vaultUnlocked: Boolean = false,
+    val vaultLockoutRemainingSeconds: Int = 0,
     val dragState: LauncherDragState? = null,
     val statusBannerMessage: String? = null,
 )
@@ -158,6 +163,12 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     private val _allInstalledApps = MutableStateFlow<List<InstalledAppInfo>>(emptyList())
     private var contactsSearchJob: Job? = null
+    private var refreshAppsJob: Job? = null
+    private var packageRefreshJob: Job? = null
+    private var vaultLockoutJob: Job? = null
+    private var pendingLockedShortcutId: String? = null
+    private val vaultAttemptLimiter = VaultAttemptLimiter()
+    private val pendingChangedPackages = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     @Volatile private var persistedDesktopItems: List<DesktopItem> = emptyList()
     @Volatile private var persistedDockKeys: List<String>? = null
     @Volatile private var lastCapabilitiesRefreshMs = 0L
@@ -165,16 +176,43 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     private val packageReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            val changedPkg = intent?.data?.schemeSpecificPart
-            viewModelScope.launch {
-                appRepo.invalidatePackageIcons(changedPkg)
+            val action = intent?.action ?: return
+            val changedPkg = intent.data?.schemeSpecificPart
+            if (changedPkg.isNullOrBlank() || changedPkg == getApplication<Application>().packageName) return
+            val isReplacing = intent.getBooleanExtra(Intent.EXTRA_REPLACING, false)
+            if (action == Intent.ACTION_PACKAGE_REMOVED && isReplacing) {
+                return
+            }
+            pendingChangedPackages.add(changedPkg)
+            packageRefreshJob?.cancel()
+            packageRefreshJob = viewModelScope.launch {
+                delay(350L)
+                val drained = pendingChangedPackages.toList()
+                pendingChangedPackages.removeAll(drained.toSet())
+                for (pkg in drained) {
+                    appRepo.invalidatePackageIcons(pkg)
+                }
                 _uiState.update { it.copy(iconConfigVersion = appRepo.iconConfigVersion) }
                 refreshAppsAndIconPacks()
             }
         }
     }
 
+    private val memoryCallbacks = object : ComponentCallbacks2 {
+        override fun onTrimMemory(level: Int) {
+            appRepo.trimMemory(level)
+        }
+
+        override fun onConfigurationChanged(newConfig: Configuration) = Unit
+
+        @Deprecated("Deprecated in Java")
+        override fun onLowMemory() {
+            appRepo.clearIconCacheOnLowMemory()
+        }
+    }
+
     init {
+        getApplication<Application>().registerComponentCallbacks(memoryCallbacks)
         registerPackageListener()
         observeData()
         observeFrequentApps()
@@ -218,6 +256,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     override fun onCleared() {
         super.onCleared()
+        vaultLockoutJob?.cancel()
         _uiState.value.pendingBindWidgetId?.let { widgetHost.deleteWidgetId(it) }
         _uiState.value.pendingConfigureWidgetId?.let { widgetHost.deleteWidgetId(it) }
         widgetHost.stopListening()
@@ -225,6 +264,11 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             getApplication<Application>().unregisterReceiver(packageReceiver)
         } catch (e: Exception) {
             Log.w(TAG, "Failed to unregister package receiver", e)
+        }
+        try {
+            getApplication<Application>().unregisterComponentCallbacks(memoryCallbacks)
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to unregister component callbacks", e)
         }
     }
 
@@ -298,6 +342,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             }
                 .flowOn(Dispatchers.Default)
                 .collect { data ->
+                    val hasSecret = data.settings.vaultPinHash != null || data.settings.vaultPatternHash != null
+                    AppLockGuard.updateConfig(data.settings.lockedPackages, hasSecret)
                     _uiState.update { state ->
                         if (!state.isLoading &&
                             state.settings == data.settings &&
@@ -349,8 +395,10 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun refreshAppsAndIconPacks() {
-        viewModelScope.launch {
+        refreshAppsJob?.cancel()
+        refreshAppsJob = viewModelScope.launch {
             val apps = appRepo.loadInstalledApps()
+            AppLockGuard.updateKnownPackages(apps.mapTo(mutableSetOf()) { it.packageName })
             _allInstalledApps.value = apps
             refreshSystemCapabilities()
             val (packs, providers, telemetry) = coroutineScope {
@@ -387,7 +435,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                     }
                 }
                 val prioritized = apps.sortedBy { if (it.componentKey in priorityKeys) 0 else 1 }
-                appRepo.preloadIcons(prioritized)
+                val mono = _uiState.value.settings.iconFrame == IconFrameStyle.MONOCHROME_TINT
+                appRepo.preloadIcons(prioritized, monochrome = mono)
             }
         }
     }
@@ -613,8 +662,23 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun launchAppQuickShortcut(packageName: String, shortcutId: String) {
+    fun launchAppQuickShortcut(
+        packageName: String,
+        shortcutId: String,
+        bypassLock: Boolean = false,
+    ) {
         showAppContextMenu(null)
+        val settings = _uiState.value.settings
+        val hasVaultSecret = settings.vaultPinHash != null || settings.vaultPatternHash != null
+        if (!bypassLock && packageName in settings.lockedPackages && hasVaultSecret) {
+            val app = resolveLockedAppInfo(packageName)
+            pendingLockedShortcutId = shortcutId
+            _uiState.update { it.copy(pendingLockedApp = app) }
+            return
+        }
+        if (packageName in settings.lockedPackages && hasVaultSecret) {
+            AppLockGuard.grantTemporaryUnlock(packageName)
+        }
         if (!appRepo.launchAppShortcut(packageName, shortcutId)) {
             showBanner("Set Alium Nova as Default Launcher to launch app shortcuts")
         }
@@ -708,7 +772,60 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun dismissPendingLockedApp() {
+        pendingLockedShortcutId = null
         _uiState.update { it.copy(pendingLockedApp = null) }
+    }
+
+    fun onLauncherResumed() {
+        if (_uiState.value.pendingLockedApp == null) {
+            AppLockGuard.clearTemporaryUnlock()
+        }
+    }
+
+    fun requestExternalAppLockPrompt(packageName: String) {
+        val settings = _uiState.value.settings
+        val hasVaultSecret = settings.vaultPinHash != null || settings.vaultPatternHash != null
+        if (!hasVaultSecret || packageName !in settings.lockedPackages) return
+        pendingLockedShortcutId = null
+        val app = resolveLockedAppInfo(packageName)
+        _uiState.update {
+            it.copy(
+                pendingLockedApp = app,
+                contextMenuApp = null,
+            )
+        }
+    }
+
+    fun completePendingLockedAppUnlock(hostView: View? = null) {
+        val lockedApp = _uiState.value.pendingLockedApp ?: return
+        val shortcutId = pendingLockedShortcutId
+        pendingLockedShortcutId = null
+        _uiState.update { it.copy(pendingLockedApp = null) }
+        AppLockGuard.grantTemporaryUnlock(lockedApp.packageName)
+        if (shortcutId != null) {
+            launchAppQuickShortcut(lockedApp.packageName, shortcutId, bypassLock = true)
+        } else {
+            launchApp(lockedApp, bypassLock = true, hostView = hostView)
+        }
+    }
+
+    private fun resolveLockedAppInfo(packageName: String): InstalledAppInfo {
+        _allInstalledApps.value.firstOrNull { it.packageName == packageName }?.let { return it }
+        val pm = getApplication<Application>().packageManager
+        val label = try {
+            val ai = pm.getApplicationInfo(packageName, 0)
+            pm.getApplicationLabel(ai).toString().takeIf { it.isNotBlank() } ?: packageName
+        } catch (_: Exception) {
+            packageName
+        }
+        return InstalledAppInfo(
+            packageName = packageName,
+            activityName = "",
+            label = label,
+            category = SmartCategory.TOOLS,
+            isSystemApp = false,
+            firstInstallTime = 0L,
+        )
     }
 
     fun dismissAccessibilityPrompt() {
@@ -756,8 +873,12 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         val settings = _uiState.value.settings
         val hasVaultSecret = settings.vaultPinHash != null || settings.vaultPatternHash != null
         if (!bypassLock && app.packageName in settings.lockedPackages && hasVaultSecret) {
+            pendingLockedShortcutId = null
             _uiState.update { it.copy(pendingLockedApp = app) }
             return
+        }
+        if (app.packageName in settings.lockedPackages && hasVaultSecret) {
+            AppLockGuard.grantTemporaryUnlock(app.packageName)
         }
         val launched = appRepo.launchApp(
             packageName = app.packageName,
@@ -1283,7 +1404,11 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                         if (item is DesktopItem.AppShortcut) add("${item.packageName}/${item.activityName}")
                     }
                 }
-                appRepo.preloadIcons(apps.sortedBy { if (it.componentKey in priorityKeys) 0 else 1 })
+                val mono = _uiState.value.settings.iconFrame == IconFrameStyle.MONOCHROME_TINT
+                appRepo.preloadIcons(
+                    apps = apps.sortedBy { if (it.componentKey in priorityKeys) 0 else 1 },
+                    monochrome = mono,
+                )
             }
         }
     }
@@ -1708,21 +1833,64 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     fun toggleAppLocked(packageName: String) {
         viewModelScope.launch {
-            prefsRepo.updateSettings { s ->
-                val next = if (packageName in s.lockedPackages) {
-                    s.lockedPackages - packageName
+            val stateSnapshot = _uiState.value
+            val s = stateSnapshot.settings
+            val hasSecret = s.vaultPinHash != null || s.vaultPatternHash != null
+            if (!hasSecret && packageName !in s.lockedPackages) {
+                showBanner("Set a PIN or Pattern in Privacy Vault first")
+                showAppContextMenu(null)
+                return@launch
+            }
+            if (packageName in s.lockedPackages && hasSecret && !stateSnapshot.vaultUnlocked) {
+                showBanner("Unlock Privacy Vault to remove App Lock")
+                showAppContextMenu(null)
+                return@launch
+            }
+            prefsRepo.updateSettings { current ->
+                val next = if (packageName in current.lockedPackages) {
+                    current.lockedPackages - packageName
                 } else {
-                    s.lockedPackages + packageName
+                    current.lockedPackages + packageName
                 }
-                s.copy(lockedPackages = next)
+                current.copy(lockedPackages = next)
             }
             showAppContextMenu(null)
         }
     }
 
+    fun selectVaultLockMode(mode: VaultLockMode) {
+        val stateSnapshot = _uiState.value
+        val s = stateSnapshot.settings
+        val hasSecret = s.vaultPinHash != null || s.vaultPatternHash != null
+        if (hasSecret && !stateSnapshot.vaultUnlocked) {
+            showBanner("Unlock Privacy Vault first")
+            return
+        }
+        val modeHasSecret = when (mode) {
+            VaultLockMode.PIN_4_DIGIT -> s.vaultPinHash != null
+            VaultLockMode.PATTERN_3X3 -> s.vaultPatternHash != null
+        }
+        if (!modeHasSecret) {
+            showBanner("Set up a ${if (mode == VaultLockMode.PIN_4_DIGIT) "PIN" else "Pattern"} first")
+            return
+        }
+        updateSettings { it.copy(vaultLockMode = mode) }
+    }
+
     fun setVaultPin(pin: String) {
+        if (!VaultCrypto.isValidPin(pin)) {
+            showBanner("Enter a valid 4-digit PIN")
+            return
+        }
+        val stateSnapshot = _uiState.value
+        val s = stateSnapshot.settings
+        val hasExistingSecret = s.vaultPinHash != null || s.vaultPatternHash != null
+        if (hasExistingSecret && !stateSnapshot.vaultUnlocked) {
+            showBanner("Unlock Vault before changing PIN")
+            return
+        }
         viewModelScope.launch {
-            val derived = VaultCrypto.deriveSecret(pin)
+            val derived = withContext(Dispatchers.Default) { VaultCrypto.deriveSecret(pin) }
             prefsRepo.updateSettings {
                 it.copy(
                     vaultPinHash = derived.hash,
@@ -1730,13 +1898,32 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                     vaultLockMode = VaultLockMode.PIN_4_DIGIT,
                 )
             }
-            _uiState.update { it.copy(vaultUnlocked = true, statusBannerMessage = "Vault PIN saved") }
+            vaultAttemptLimiter.recordSuccess()
+            vaultLockoutJob?.cancel()
+            _uiState.update {
+                it.copy(
+                    vaultUnlocked = true,
+                    vaultLockoutRemainingSeconds = 0,
+                    statusBannerMessage = "Vault PIN saved",
+                )
+            }
         }
     }
 
     fun setVaultPattern(patternDigits: String) {
+        if (!VaultCrypto.isValidPattern(patternDigits)) {
+            showBanner("Connect at least 4 unique dots")
+            return
+        }
+        val stateSnapshot = _uiState.value
+        val s = stateSnapshot.settings
+        val hasExistingSecret = s.vaultPinHash != null || s.vaultPatternHash != null
+        if (hasExistingSecret && !stateSnapshot.vaultUnlocked) {
+            showBanner("Unlock Vault before changing Pattern")
+            return
+        }
         viewModelScope.launch {
-            val derived = VaultCrypto.deriveSecret(patternDigits)
+            val derived = withContext(Dispatchers.Default) { VaultCrypto.deriveSecret(patternDigits) }
             prefsRepo.updateSettings {
                 it.copy(
                     vaultPatternHash = derived.hash,
@@ -1744,48 +1931,106 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                     vaultLockMode = VaultLockMode.PATTERN_3X3,
                 )
             }
-            _uiState.update { it.copy(vaultUnlocked = true, statusBannerMessage = "Vault Pattern saved") }
+            vaultAttemptLimiter.recordSuccess()
+            vaultLockoutJob?.cancel()
+            _uiState.update {
+                it.copy(
+                    vaultUnlocked = true,
+                    vaultLockoutRemainingSeconds = 0,
+                    statusBannerMessage = "Vault Pattern saved",
+                )
+            }
         }
     }
 
-    fun verifyVaultPin(pin: String): Boolean {
+    suspend fun verifyVaultPin(pin: String): Boolean {
+        val nowMs = SystemClock.elapsedRealtime()
+        val remainingMs = vaultAttemptLimiter.remainingCooldownMs(nowMs)
+        if (remainingMs > 0L) {
+            startVaultLockoutCountdown(remainingMs)
+            return false
+        }
         val settings = _uiState.value.settings
-        val storedHash = settings.vaultPinHash ?: return true
-        val result = VaultCrypto.verifySecret(pin, storedHash, settings.vaultPinSalt)
+        val storedHash = settings.vaultPinHash ?: return false
+        val result = withContext(Dispatchers.Default) {
+            VaultCrypto.verifySecret(pin, storedHash, settings.vaultPinSalt)
+        }
         if (result.verified) {
-            _uiState.update { it.copy(vaultUnlocked = true) }
+            vaultAttemptLimiter.recordSuccess()
+            vaultLockoutJob?.cancel()
+            _uiState.update { it.copy(vaultUnlocked = true, vaultLockoutRemainingSeconds = 0) }
             if (result.needsMigration) {
                 viewModelScope.launch {
-                    val derived = VaultCrypto.deriveSecret(pin)
+                    val derived = withContext(Dispatchers.Default) { VaultCrypto.deriveSecret(pin) }
                     prefsRepo.updateSettings {
                         it.copy(vaultPinHash = derived.hash, vaultPinSalt = derived.salt)
                     }
                 }
             }
+        } else {
+            val lockoutMs = vaultAttemptLimiter.recordFailure(SystemClock.elapsedRealtime())
+            if (lockoutMs > 0L) {
+                startVaultLockoutCountdown(lockoutMs)
+            }
         }
         return result.verified
     }
 
-    fun verifyVaultPattern(patternDigits: String): Boolean {
+    suspend fun verifyVaultPattern(patternDigits: String): Boolean {
+        val nowMs = SystemClock.elapsedRealtime()
+        val remainingMs = vaultAttemptLimiter.remainingCooldownMs(nowMs)
+        if (remainingMs > 0L) {
+            startVaultLockoutCountdown(remainingMs)
+            return false
+        }
         val settings = _uiState.value.settings
-        val storedHash = settings.vaultPatternHash ?: return true
-        val result = VaultCrypto.verifySecret(patternDigits, storedHash, settings.vaultPatternSalt)
+        val storedHash = settings.vaultPatternHash ?: return false
+        val result = withContext(Dispatchers.Default) {
+            VaultCrypto.verifySecret(patternDigits, storedHash, settings.vaultPatternSalt)
+        }
         if (result.verified) {
-            _uiState.update { it.copy(vaultUnlocked = true) }
+            vaultAttemptLimiter.recordSuccess()
+            vaultLockoutJob?.cancel()
+            _uiState.update { it.copy(vaultUnlocked = true, vaultLockoutRemainingSeconds = 0) }
             if (result.needsMigration) {
                 viewModelScope.launch {
-                    val derived = VaultCrypto.deriveSecret(patternDigits)
+                    val derived = withContext(Dispatchers.Default) { VaultCrypto.deriveSecret(patternDigits) }
                     prefsRepo.updateSettings {
                         it.copy(vaultPatternHash = derived.hash, vaultPatternSalt = derived.salt)
                     }
                 }
+            }
+        } else {
+            val lockoutMs = vaultAttemptLimiter.recordFailure(SystemClock.elapsedRealtime())
+            if (lockoutMs > 0L) {
+                startVaultLockoutCountdown(lockoutMs)
             }
         }
         return result.verified
     }
 
     fun unlockVaultBiometric() {
-        _uiState.update { it.copy(vaultUnlocked = true) }
+        vaultAttemptLimiter.recordSuccess()
+        vaultLockoutJob?.cancel()
+        _uiState.update { it.copy(vaultUnlocked = true, vaultLockoutRemainingSeconds = 0) }
+    }
+
+    private fun startVaultLockoutCountdown(initialRemainingMs: Long) {
+        vaultLockoutJob?.cancel()
+        val initialSecs = ((initialRemainingMs + 999L) / 1000L).toInt().coerceAtLeast(1)
+        _uiState.update { it.copy(vaultLockoutRemainingSeconds = initialSecs) }
+        vaultLockoutJob = viewModelScope.launch {
+            while (true) {
+                val remMs = vaultAttemptLimiter.remainingCooldownMs(SystemClock.elapsedRealtime())
+                if (remMs <= 0L) {
+                    _uiState.update { it.copy(vaultLockoutRemainingSeconds = 0) }
+                    break
+                }
+                val secs = ((remMs + 999L) / 1000L).toInt().coerceAtLeast(1)
+                _uiState.update { it.copy(vaultLockoutRemainingSeconds = secs) }
+                delay(1_000L)
+            }
+        }
     }
 
     fun updateWeatherCity(city: String) {
@@ -1829,6 +2074,13 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun resetAllLauncherSettings() {
+        val stateSnapshot = _uiState.value
+        val s = stateSnapshot.settings
+        val hasVaultSecret = s.vaultPinHash != null || s.vaultPatternHash != null
+        if (hasVaultSecret && !stateSnapshot.vaultUnlocked) {
+            showBanner("Unlock Privacy Vault before factory reset")
+            return
+        }
         viewModelScope.launch {
             prefsRepo.resetAll()
             val apps = _allInstalledApps.value

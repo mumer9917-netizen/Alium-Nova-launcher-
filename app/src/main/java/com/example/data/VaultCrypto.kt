@@ -53,6 +53,9 @@ object VaultCrypto {
             }
             val candidateBytes = pbkdf2(secret, saltBytes, iterations)
             val ok = MessageDigest.isEqual(candidateBytes, expectedBytes)
+            candidateBytes.fill(0)
+            expectedBytes.fill(0)
+            saltBytes.fill(0)
             return VerificationResult(verified = ok, needsMigration = false)
         }
 
@@ -60,8 +63,18 @@ object VaultCrypto {
         val legacyExpected = hexToBytes(storedHash) ?: return VerificationResult(false, false)
         val legacyCandidate = MessageDigest.getInstance("SHA-256").digest(secret.toByteArray(Charsets.UTF_8))
         val ok = MessageDigest.isEqual(legacyCandidate, legacyExpected)
+        legacyCandidate.fill(0)
+        legacyExpected.fill(0)
         return VerificationResult(verified = ok, needsMigration = ok)
     }
+
+    fun isValidPin(pin: String): Boolean =
+        pin.length == 4 && pin.all { it in '0'..'9' }
+
+    fun isValidPattern(patternDigits: String): Boolean =
+        patternDigits.length in 4..9 &&
+            patternDigits.all { it in '0'..'8' } &&
+            patternDigits.toSet().size == patternDigits.length
 
     fun legacySha256Hex(secret: String): String {
         val bytes = MessageDigest.getInstance("SHA-256").digest(secret.toByteArray(Charsets.UTF_8))
@@ -97,5 +110,39 @@ object VaultCrypto {
         } catch (_: Exception) {
             null
         }
+    }
+}
+
+class VaultAttemptLimiter(
+    private val maxFreeAttempts: Int = 5,
+    private val baseCooldownMs: Long = 15_000L,
+    private val maxCooldownMs: Long = 300_000L,
+) {
+    private var consecutiveFailures: Int = 0
+    private var lockoutUntilMs: Long = 0L
+
+    @Synchronized
+    fun remainingCooldownMs(nowMs: Long): Long {
+        val remaining = lockoutUntilMs - nowMs
+        return if (remaining > 0L) remaining else 0L
+    }
+
+    @Synchronized
+    fun recordFailure(nowMs: Long): Long {
+        consecutiveFailures++
+        if (consecutiveFailures < maxFreeAttempts) {
+            return 0L
+        }
+        val exponent = (consecutiveFailures - maxFreeAttempts).coerceAtMost(10)
+        val multiplier = 1L shl exponent
+        val cooldown = (baseCooldownMs * multiplier).coerceAtMost(maxCooldownMs)
+        lockoutUntilMs = nowMs + cooldown
+        return cooldown
+    }
+
+    @Synchronized
+    fun recordSuccess() {
+        consecutiveFailures = 0
+        lockoutUntilMs = 0L
     }
 }

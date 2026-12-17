@@ -91,6 +91,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.model.DrawerLayoutMode
 import com.example.model.InstalledAppInfo
+import com.example.model.LauncherSettings
 import com.example.model.SmartCategory
 import com.example.model.isNewInstallActive
 import com.example.model.nextNewBadgeExpiryMillis
@@ -107,6 +108,8 @@ import com.example.viewmodel.LauncherUiState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+
+private class TileBoundsRef(var rect: Rect = Rect.Zero)
 
 @Composable
 fun AppDrawerScreen(
@@ -446,7 +449,8 @@ fun AppDrawerScreen(
                             app = app,
                             iconSize = 46.dp,
                             nowMillis = nowMillis,
-                            state = state,
+                            settings = settings,
+                            unreadCount = state.unreadBadgeCounts[app.packageName] ?: 0,
                             loadIcon = loadIcon,
                             getCachedIcon = getCachedIcon,
                             onLaunchApp = onLaunchApp,
@@ -468,7 +472,8 @@ fun AppDrawerScreen(
                 apps = filteredApps,
                 columns = settings.drawerColumns,
                 nowMillis = nowMillis,
-                state = state,
+                settings = settings,
+                unreadBadgeCounts = state.unreadBadgeCounts,
                 loadIcon = loadIcon,
                 getCachedIcon = getCachedIcon,
                 onLaunchApp = onLaunchApp,
@@ -483,7 +488,8 @@ fun AppDrawerScreen(
                         apps = filteredApps,
                         columns = settings.drawerColumns,
                         nowMillis = nowMillis,
-                        state = state,
+                        settings = settings,
+                        unreadBadgeCounts = state.unreadBadgeCounts,
                         loadIcon = loadIcon,
                         getCachedIcon = getCachedIcon,
                         onLaunchApp = onLaunchApp,
@@ -498,7 +504,8 @@ fun AppDrawerScreen(
                         apps = filteredApps,
                         columns = settings.drawerColumns,
                         nowMillis = nowMillis,
-                        state = state,
+                        settings = settings,
+                        unreadBadgeCounts = state.unreadBadgeCounts,
                         loadIcon = loadIcon,
                         getCachedIcon = getCachedIcon,
                         onLaunchApp = onLaunchApp,
@@ -514,7 +521,8 @@ fun AppDrawerScreen(
                         selectedCategory = selectedCategory,
                         onSelectCategory = { selectedCategory = it },
                         nowMillis = nowMillis,
-                        state = state,
+                        settings = settings,
+                        unreadBadgeCounts = state.unreadBadgeCounts,
                         loadIcon = loadIcon,
                         getCachedIcon = getCachedIcon,
                         onLaunchApp = onLaunchApp,
@@ -533,7 +541,8 @@ private fun DrawerDraggableAppTile(
     app: InstalledAppInfo,
     iconSize: Dp,
     nowMillis: Long,
-    state: LauncherUiState,
+    settings: LauncherSettings,
+    unreadCount: Int,
     loadIcon: suspend (String, String) -> ImageBitmap?,
     getCachedIcon: ((String, String) -> ImageBitmap?)?,
     onLaunchApp: (InstalledAppInfo, Rect?) -> Unit,
@@ -542,11 +551,10 @@ private fun DrawerDraggableAppTile(
     labelColor: Color,
     modifier: Modifier = Modifier,
 ) {
-    val settings = state.settings
     val haptic = LocalHapticFeedback.current
     val viewConfig = LocalViewConfiguration.current
     val dragThresholdPx = with(LocalDensity.current) { 10.dp.toPx() }
-    var tileBounds by remember(app.componentKey) { mutableStateOf(Rect.Zero) }
+    val tileBoundsRef = remember(app.componentKey) { TileBoundsRef() }
     val isNew = isNewInstallActive(
         packageName = app.packageName,
         seenPackages = settings.seenPackages,
@@ -557,7 +565,7 @@ private fun DrawerDraggableAppTile(
     Box(
         modifier = modifier
             .onGloballyPositioned { coords ->
-                tileBounds = coords.boundsInRoot()
+                tileBoundsRef.rect = coords.boundsInRoot()
             }
             .pointerInput(app.componentKey) {
                 awaitEachGesture {
@@ -583,7 +591,7 @@ private fun DrawerDraggableAppTile(
 
                     if (releasedCleanly) {
                         if (!movedBeforeTimeout) {
-                            onLaunchApp(app, tileBounds)
+                            onLaunchApp(app, tileBoundsRef.rect)
                         }
                         return@awaitEachGesture
                     }
@@ -606,7 +614,7 @@ private fun DrawerDraggableAppTile(
                             }
                             if (!dragStarted && (ch.position - startPos).getDistance() > dragThresholdPx) {
                                 dragStarted = true
-                                val rootPos = tileBounds.topLeft + ch.position
+                                val rootPos = tileBoundsRef.rect.topLeft + ch.position
                                 onStartDragFromDrawer(app, rootPos)
                                 ch.consume()
                                 break
@@ -625,14 +633,12 @@ private fun DrawerDraggableAppTile(
             showLabel = true,
             showNotificationDot = settings.showNotificationDots,
             badgeStyle = settings.notificationBadgeStyle,
-            unreadCount = state.unreadBadgeCounts[app.packageName] ?: 0,
+            unreadCount = unreadCount,
             isNewInstall = isNew,
             isLocked = app.packageName in settings.lockedPackages,
             labelSizeSp = settings.labelSizeSp,
             loadIcon = loadIcon,
             getCachedIcon = getCachedIcon,
-            onClick = { onLaunchApp(app, tileBounds) },
-            onLongClick = { onLongPressApp(app) },
             labelColor = labelColor,
             clickableEnabled = false,
             modifier = Modifier.fillMaxWidth(),
@@ -645,7 +651,8 @@ private fun VerticalAppGrid(
     apps: List<InstalledAppInfo>,
     columns: Int,
     nowMillis: Long,
-    state: LauncherUiState,
+    settings: LauncherSettings,
+    unreadBadgeCounts: Map<String, Int>,
     loadIcon: suspend (String, String) -> ImageBitmap?,
     getCachedIcon: ((String, String) -> ImageBitmap?)?,
     onLaunchApp: (InstalledAppInfo, Rect?) -> Unit,
@@ -673,9 +680,10 @@ private fun VerticalAppGrid(
         items(apps, key = { it.componentKey }) { app ->
             DrawerDraggableAppTile(
                 app = app,
-                iconSize = state.settings.iconSizeDp.dp,
+                iconSize = settings.iconSizeDp.dp,
                 nowMillis = nowMillis,
-                state = state,
+                settings = settings,
+                unreadCount = unreadBadgeCounts[app.packageName] ?: 0,
                 loadIcon = loadIcon,
                 getCachedIcon = getCachedIcon,
                 onLaunchApp = onLaunchApp,
@@ -692,7 +700,8 @@ private fun VerticalAppGridWithFastScroller(
     apps: List<InstalledAppInfo>,
     columns: Int,
     nowMillis: Long,
-    state: LauncherUiState,
+    settings: LauncherSettings,
+    unreadBadgeCounts: Map<String, Int>,
     loadIcon: suspend (String, String) -> ImageBitmap?,
     getCachedIcon: ((String, String) -> ImageBitmap?)?,
     onLaunchApp: (InstalledAppInfo, Rect?) -> Unit,
@@ -721,9 +730,10 @@ private fun VerticalAppGridWithFastScroller(
                 items(apps, key = { it.componentKey }) { app ->
                     DrawerDraggableAppTile(
                         app = app,
-                        iconSize = state.settings.iconSizeDp.dp,
+                        iconSize = settings.iconSizeDp.dp,
                         nowMillis = nowMillis,
-                        state = state,
+                        settings = settings,
+                        unreadCount = unreadBadgeCounts[app.packageName] ?: 0,
                         loadIcon = loadIcon,
                         getCachedIcon = getCachedIcon,
                         onLaunchApp = onLaunchApp,
@@ -823,7 +833,8 @@ private fun Paged3DAppDrawer(
     apps: List<InstalledAppInfo>,
     columns: Int,
     nowMillis: Long,
-    state: LauncherUiState,
+    settings: LauncherSettings,
+    unreadBadgeCounts: Map<String, Int>,
     loadIcon: suspend (String, String) -> ImageBitmap?,
     getCachedIcon: ((String, String) -> ImageBitmap?)?,
     onLaunchApp: (InstalledAppInfo, Rect?) -> Unit,
@@ -846,7 +857,7 @@ private fun Paged3DAppDrawer(
                 columns = GridCells.Fixed(columns.coerceIn(4, 5)),
                 modifier = Modifier
                     .fillMaxSize()
-                    .pagerTransitionEffect(pagerState, page, state.settings.drawerTransition),
+                    .pagerTransitionEffect(pagerState, page, settings.drawerTransition),
                 contentPadding = PaddingValues(vertical = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -854,9 +865,10 @@ private fun Paged3DAppDrawer(
                 items(pageApps, key = { it.componentKey }) { app ->
                     DrawerDraggableAppTile(
                         app = app,
-                        iconSize = state.settings.iconSizeDp.dp,
+                        iconSize = settings.iconSizeDp.dp,
                         nowMillis = nowMillis,
-                        state = state,
+                        settings = settings,
+                        unreadCount = unreadBadgeCounts[app.packageName] ?: 0,
                         loadIcon = loadIcon,
                         getCachedIcon = getCachedIcon,
                         onLaunchApp = onLaunchApp,
@@ -896,7 +908,8 @@ private fun SmartFoldersDrawerContent(
     selectedCategory: SmartCategory?,
     onSelectCategory: (SmartCategory?) -> Unit,
     nowMillis: Long,
-    state: LauncherUiState,
+    settings: LauncherSettings,
+    unreadBadgeCounts: Map<String, Int>,
     loadIcon: suspend (String, String) -> ImageBitmap?,
     getCachedIcon: ((String, String) -> ImageBitmap?)?,
     onLaunchApp: (InstalledAppInfo, Rect?) -> Unit,
@@ -959,9 +972,10 @@ private fun SmartFoldersDrawerContent(
             }
             VerticalAppGrid(
                 apps = catApps,
-                columns = state.settings.drawerColumns,
+                columns = settings.drawerColumns,
                 nowMillis = nowMillis,
-                state = state,
+                settings = settings,
+                unreadBadgeCounts = unreadBadgeCounts,
                 loadIcon = loadIcon,
                 getCachedIcon = getCachedIcon,
                 onLaunchApp = onLaunchApp,
@@ -1053,12 +1067,14 @@ private fun SmartFoldersDrawerContent(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        apps.take(4).forEach { app ->
+                        val previewApps = remember(apps) { apps.take(4) }
+                        previewApps.forEach { app ->
                             DrawerDraggableAppTile(
                                 app = app,
                                 iconSize = 46.dp,
                                 nowMillis = nowMillis,
-                                state = state,
+                                settings = settings,
+                                unreadCount = unreadBadgeCounts[app.packageName] ?: 0,
                                 loadIcon = loadIcon,
                                 getCachedIcon = getCachedIcon,
                                 onLaunchApp = onLaunchApp,
@@ -1068,7 +1084,7 @@ private fun SmartFoldersDrawerContent(
                                 modifier = Modifier.weight(1f),
                             )
                         }
-                        repeat((4 - apps.take(4).size).coerceAtLeast(0)) {
+                        repeat((4 - previewApps.size).coerceAtLeast(0)) {
                             Spacer(modifier = Modifier.weight(1f))
                         }
                     }

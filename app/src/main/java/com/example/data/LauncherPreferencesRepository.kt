@@ -452,14 +452,10 @@ class LauncherPreferencesRepository(private val context: Context) {
             put("minusOneEnabled", s.minusOneEnabled)
             put("weatherCity", s.weatherCity)
             put("useFahrenheit", s.useFahrenheit)
-            put("hiddenPackages", stringSetToJsonArray(s.hiddenPackages))
-            put("lockedPackages", stringSetToJsonArray(s.lockedPackages))
-            put("biometricVaultEnabled", s.biometricVaultEnabled)
             put("desktopPageCount", s.desktopPageCount)
             put("infiniteDesktopLoop", s.infiniteDesktopLoop)
             put("defaultHomePageIndex", s.defaultHomePageIndex)
             put("onboardingCompleted", s.onboardingCompleted)
-            put("quickHubNote", s.quickHubNote)
             put("seenPackages", stringSetToJsonArray(s.seenPackages))
             put("desktopItems", desktopArr)
             put("dockApps", dockArr)
@@ -468,6 +464,7 @@ class LauncherPreferencesRepository(private val context: Context) {
     }
 
     suspend fun importBackupJson(json: String): Boolean {
+        if (json.length > MAX_BACKUP_JSON_CHARS) return false
         return try {
             val root = JSONObject(json)
             if (!looksLikeAliumBackup(root)) return false
@@ -543,18 +540,10 @@ class LauncherPreferencesRepository(private val context: Context) {
                     minusOneEnabled = optBooleanSafe(root, "minusOneEnabled", cur.minusOneEnabled),
                     weatherCity = optNonBlankString(root, "weatherCity", cur.weatherCity),
                     useFahrenheit = optBooleanSafe(root, "useFahrenheit", cur.useFahrenheit),
-                    hiddenPackages = optStringSetSafe(root, "hiddenPackages", cur.hiddenPackages),
-                    lockedPackages = optStringSetSafe(root, "lockedPackages", cur.lockedPackages),
-                    biometricVaultEnabled = optBooleanSafe(root, "biometricVaultEnabled", cur.biometricVaultEnabled),
                     desktopPageCount = restoredPageCount,
                     infiniteDesktopLoop = optBooleanSafe(root, "infiniteDesktopLoop", cur.infiniteDesktopLoop),
                     defaultHomePageIndex = restoredHomePage,
                     onboardingCompleted = optBooleanSafe(root, "onboardingCompleted", cur.onboardingCompleted),
-                    quickHubNote = if (root.has("quickHubNote") && !root.isNull("quickHubNote")) {
-                        root.optString("quickHubNote", cur.quickHubNote)
-                    } else {
-                        cur.quickHubNote
-                    },
                     seenPackages = optStringSetSafe(root, "seenPackages", cur.seenPackages),
                 )
                 writeSettings(p, next)
@@ -816,5 +805,6 @@ class LauncherPreferencesRepository(private val context: Context) {
     companion object {
         private const val TAG = "LauncherPrefsRepo"
         private const val BACKUP_VERSION = 3
+        private const val MAX_BACKUP_JSON_CHARS = 2_000_000
     }
 }

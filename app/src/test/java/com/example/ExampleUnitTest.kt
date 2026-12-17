@@ -1,10 +1,13 @@
 package com.example
 
+import com.example.data.AppRepository
 import com.example.data.ContactsAndStorageHelper
 import com.example.data.IconPackEngine
 import com.example.data.ParsedIconPackData
+import com.example.data.VaultAttemptLimiter
 import com.example.data.VaultCrypto
 import com.example.data.WeatherRepository
+import com.example.service.AppLockGuard
 import com.example.model.AppStorageInfo
 import com.example.model.BUILT_IN_WALLPAPERS
 import com.example.model.DeviceTelemetry
@@ -436,6 +439,104 @@ class ExampleUnitTest {
 
         val drawables = IconPackEngine.parseDrawableXml(domBackedPullParser(drawableXml))
         assertEquals(listOf("whatsapp", "alium_camera", "alium_dialer"), drawables)
+    }
+
+    @Test
+    fun iconCacheMemoryBudgetBoundsAreSafe() {
+        assertEquals(8 * 1024, AppRepository.computeIconCacheMaxKb(32))
+        assertEquals(16 * 1024, AppRepository.computeIconCacheMaxKb(128))
+        assertEquals(24 * 1024, AppRepository.computeIconCacheMaxKb(512))
+    }
+
+    @Test
+    fun vaultValidationAndAttemptLimiterEnforceSecurityRules() {
+        assertTrue(VaultCrypto.isValidPin("1234"))
+        assertFalse(VaultCrypto.isValidPin("123"))
+        assertFalse(VaultCrypto.isValidPin("12a4"))
+
+        assertTrue(VaultCrypto.isValidPattern("0125"))
+        assertFalse(VaultCrypto.isValidPattern("012"))
+        assertFalse(VaultCrypto.isValidPattern("0112"))
+        assertFalse(VaultCrypto.isValidPattern("0129"))
+
+        // Missing or blank stored hashes must always fail closed
+        assertFalse(VaultCrypto.verifySecret("1234", null, null).verified)
+        assertFalse(VaultCrypto.verifySecret("1234", "", "abcd").verified)
+
+        val limiter = VaultAttemptLimiter(maxFreeAttempts = 5, baseCooldownMs = 15_000L, maxCooldownMs = 60_000L)
+        assertEquals(0L, limiter.remainingCooldownMs(1_000L))
+        repeat(4) { idx ->
+            assertEquals(0L, limiter.recordFailure(1_000L + idx))
+        }
+        assertEquals(15_000L, limiter.recordFailure(2_000L))
+        assertEquals(10_000L, limiter.remainingCooldownMs(7_000L))
+        assertEquals(30_000L, limiter.recordFailure(18_000L))
+        limiter.recordSuccess()
+        assertEquals(0L, limiter.remainingCooldownMs(18_001L))
+    }
+
+    @Test
+    fun appLockGuardEnforcesLockAndResetsOnAppSwitchOrHome() {
+        AppLockGuard.clearTemporaryUnlock()
+        AppLockGuard.updateKnownPackages(setOf("com.whatsapp", "com.android.chrome"))
+        AppLockGuard.updateConfig(setOf("com.whatsapp"), hasVaultSecret = true)
+
+        val ownPkg = "com.aistudio.aliumnova.xkqvmr"
+
+        // Unlocked/own package always allowed
+        assertEquals(
+            AppLockGuard.LockAction.ALLOW,
+            AppLockGuard.onWindowStateChanged(ownPkg, ownPkg, 1_000L),
+        )
+        assertEquals(
+            AppLockGuard.LockAction.ALLOW,
+            AppLockGuard.onWindowStateChanged("com.android.chrome", ownPkg, 1_100L),
+        )
+
+        // Locked app prompts unlock, then debounces rapid duplicate events
+        assertEquals(
+            AppLockGuard.LockAction.PROMPT_UNLOCK,
+            AppLockGuard.onWindowStateChanged("com.whatsapp", ownPkg, 2_000L),
+        )
+        assertEquals(
+            AppLockGuard.LockAction.ALLOW,
+            AppLockGuard.onWindowStateChanged("com.whatsapp", ownPkg, 2_200L),
+        )
+
+        // Granting temporary unlock allows app + transient SystemUI/IME without re-locking
+        AppLockGuard.grantTemporaryUnlock("com.whatsapp")
+        assertEquals(
+            AppLockGuard.LockAction.ALLOW,
+            AppLockGuard.onWindowStateChanged("com.whatsapp", ownPkg, 3_500L),
+        )
+        assertEquals(
+            AppLockGuard.LockAction.ALLOW,
+            AppLockGuard.onWindowStateChanged("com.android.systemui", ownPkg, 4_000L),
+        )
+        assertEquals(
+            AppLockGuard.LockAction.ALLOW,
+            AppLockGuard.onWindowStateChanged("com.whatsapp", ownPkg, 4_500L),
+        )
+
+        // Switching to another known installed app invalidates temporary unlock -> returning re-locks
+        assertEquals(
+            AppLockGuard.LockAction.ALLOW,
+            AppLockGuard.onWindowStateChanged("com.android.chrome", ownPkg, 5_000L),
+        )
+        assertEquals(
+            AppLockGuard.LockAction.PROMPT_UNLOCK,
+            AppLockGuard.onWindowStateChanged("com.whatsapp", ownPkg, 6_000L),
+        )
+
+        // Returning home also clears temporary unlock
+        AppLockGuard.grantTemporaryUnlock("com.whatsapp")
+        AppLockGuard.clearTemporaryUnlock()
+        assertEquals(
+            AppLockGuard.LockAction.PROMPT_UNLOCK,
+            AppLockGuard.onWindowStateChanged("com.whatsapp", ownPkg, 7_500L),
+        )
+        AppLockGuard.clearTemporaryUnlock()
+        AppLockGuard.updateConfig(emptySet(), hasVaultSecret = false)
     }
 
     private fun domBackedPullParser(xml: String): XmlPullParser {

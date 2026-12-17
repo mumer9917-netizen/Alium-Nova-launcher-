@@ -65,6 +65,7 @@ import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.model.DesktopItem
 import com.example.model.GestureAction
+import com.example.model.VaultLockMode
 import com.example.service.AliumAccessibilityService
 import com.example.ui.components.AccessibilityPromptDialog
 import com.example.ui.components.AppContextMenuSheet
@@ -108,6 +109,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         handleIncomingIconPackIntent(intent)
+        handleLockedAppIntent(intent)
         setContent {
             val state by viewModel.uiState.collectAsStateWithLifecycle()
             AliumNovaRoot(
@@ -135,6 +137,15 @@ class MainActivity : ComponentActivity() {
             viewModel.returnHome()
         }
         handleIncomingIconPackIntent(intent)
+        handleLockedAppIntent(intent)
+    }
+
+    private fun handleLockedAppIntent(intent: Intent?) {
+        val lockedPkg = intent?.getStringExtra(AliumAccessibilityService.EXTRA_LOCKED_PACKAGE)
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?: return
+        viewModel.requestExternalAppLockPrompt(lockedPkg)
     }
 
     private fun handleIncomingIconPackIntent(intent: Intent?) {
@@ -164,6 +175,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         viewModel.refreshSystemCapabilities()
+        viewModel.onLauncherResumed()
     }
 
     @Deprecated("Required for AppWidgetHost.startAppWidgetConfigureActivityForResult")
@@ -453,9 +465,7 @@ private fun AliumNovaRoot(
                                 onVerifyPin = viewModel::verifyVaultPin,
                                 onVerifyPattern = viewModel::verifyVaultPattern,
                                 onBiometricSuccess = viewModel::unlockVaultBiometric,
-                                onSelectLockMode = { mode ->
-                                    viewModel.updateSettings { it.copy(vaultLockMode = mode) }
-                                },
+                                onSelectLockMode = viewModel::selectVaultLockMode,
                                 onLaunchApp = { app -> viewModel.launchApp(app, bypassLock = true, hostView = hostView) },
                                 onToggleHideApp = viewModel::toggleAppHidden,
                                 onToggleLockApp = viewModel::toggleAppLocked,
@@ -642,16 +652,20 @@ private fun AliumNovaRoot(
         // Locked App Auth Dialog
         val lockedApp = state.pendingLockedApp
         if (lockedApp != null) {
+            val effectiveLockMode = when {
+                state.settings.vaultLockMode == VaultLockMode.PIN_4_DIGIT && state.settings.vaultPinHash != null -> VaultLockMode.PIN_4_DIGIT
+                state.settings.vaultLockMode == VaultLockMode.PATTERN_3X3 && state.settings.vaultPatternHash != null -> VaultLockMode.PATTERN_3X3
+                state.settings.vaultPinHash != null -> VaultLockMode.PIN_4_DIGIT
+                else -> VaultLockMode.PATTERN_3X3
+            }
             LockedAppAuthDialog(
                 app = lockedApp,
-                lockMode = state.settings.vaultLockMode,
+                lockMode = effectiveLockMode,
                 biometricEnabled = state.settings.biometricVaultEnabled,
+                lockoutRemainingSeconds = state.vaultLockoutRemainingSeconds,
                 onVerifyPin = viewModel::verifyVaultPin,
                 onVerifyPattern = viewModel::verifyVaultPattern,
-                onUnlocked = {
-                    viewModel.dismissPendingLockedApp()
-                    viewModel.launchApp(lockedApp, bypassLock = true, hostView = hostView)
-                },
+                onUnlocked = { viewModel.completePendingLockedAppUnlock(hostView) },
                 onDismiss = viewModel::dismissPendingLockedApp,
             )
         }

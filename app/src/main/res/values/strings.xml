@@ -12,7 +12,7 @@
     <string name="hidden_apps_vault">Hidden Apps Vault</string>
     <string name="set_default_launcher">Set as Default Launcher</string>
     <string name="default_launcher_active">Alium Nova is your Default Home</string>
-    <string name="accessibility_service_description">Allows Alium Nova to lock your screen when you use the Double-Tap to Lock gesture.</string>
+    <string name="accessibility_service_description">Allows Alium Nova to lock your screen on gesture and protect locked apps when opened from Recents or Notifications.</string>
     <string name="notification_listener_label">Alium Nova Unread Badges</string>
     <string name="cd_app_icon">App icon</string>
     <string name="cd_search">Search</string>

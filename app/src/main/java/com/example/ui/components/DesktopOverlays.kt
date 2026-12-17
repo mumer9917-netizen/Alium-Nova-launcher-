@@ -76,6 +76,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -114,6 +115,7 @@ import com.example.model.TransitionEffect
 import com.example.model.VaultLockMode
 import com.example.ui.theme.LocalAliumTokens
 import com.example.viewmodel.AppPickerTarget
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -939,13 +941,15 @@ fun LockedAppAuthDialog(
     app: InstalledAppInfo,
     lockMode: VaultLockMode,
     biometricEnabled: Boolean,
-    onVerifyPin: (String) -> Boolean,
-    onVerifyPattern: (String) -> Boolean,
+    lockoutRemainingSeconds: Int = 0,
+    onVerifyPin: suspend (String) -> Boolean,
+    onVerifyPattern: suspend (String) -> Boolean,
     onUnlocked: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val coroutineScope = rememberCoroutineScope()
     var biometricAvailable by remember(context) {
         mutableStateOf(checkBiometricAvailability(context) == BiometricAvailability.AVAILABLE)
     }
@@ -960,6 +964,7 @@ fun LockedAppAuthDialog(
     }
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var pinDraft by remember { mutableStateOf("") }
+    var isVerifying by remember { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -971,33 +976,55 @@ fun LockedAppAuthDialog(
                     Spacer(modifier = Modifier.height(10.dp))
                     PatternLockPad(
                         onPatternComplete = { digits ->
-                            if (onVerifyPattern(digits)) onUnlocked()
-                            else errorMsg = "Incorrect pattern"
+                            if (isVerifying || lockoutRemainingSeconds > 0) return@PatternLockPad
+                            isVerifying = true
+                            errorMsg = null
+                            coroutineScope.launch {
+                                try {
+                                    if (onVerifyPattern(digits)) onUnlocked()
+                                    else errorMsg = "Incorrect pattern"
+                                } finally {
+                                    isVerifying = false
+                                }
+                            }
                         },
                     )
                 } else {
                     OutlinedTextField(
                         value = pinDraft,
                         onValueChange = { next ->
-                            if (next.length <= 4 && next.all { it.isDigit() }) {
+                            if (!isVerifying && lockoutRemainingSeconds <= 0 && next.length <= 4 && next.all { it.isDigit() }) {
                                 pinDraft = next
                                 errorMsg = null
                                 if (next.length == 4) {
-                                    if (onVerifyPin(next)) onUnlocked()
-                                    else {
-                                        errorMsg = "Incorrect PIN"
-                                        pinDraft = ""
+                                    isVerifying = true
+                                    coroutineScope.launch {
+                                        try {
+                                            if (onVerifyPin(next)) onUnlocked()
+                                            else {
+                                                errorMsg = "Incorrect PIN"
+                                                pinDraft = ""
+                                            }
+                                        } finally {
+                                            isVerifying = false
+                                        }
                                     }
                                 }
                             }
                         },
+                        enabled = lockoutRemainingSeconds <= 0,
                         label = { Text("Enter 4-digit PIN") },
                         singleLine = true,
                     )
                 }
-                if (errorMsg != null) {
+                val displayedError = if (lockoutRemainingSeconds > 0) {
+                    "Too many attempts. Wait ${lockoutRemainingSeconds}s."
+                } else {
+                    errorMsg
+                }
+                if (displayedError != null) {
                     Spacer(modifier = Modifier.height(6.dp))
-                    Text(errorMsg!!, color = MaterialTheme.colorScheme.error)
+                    Text(displayedError, color = MaterialTheme.colorScheme.error)
                 }
                 if (biometricEnabled && biometricAvailable) {
                     Spacer(modifier = Modifier.height(12.dp))
